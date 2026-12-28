@@ -207,13 +207,11 @@ void main() {
     // 消す前の中身のまま入っている。
     expect(find.text('中身を消すメモ'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(TextButton, '元に戻す').first);
-    await pumpUntil(
-      tester,
-      find.widgetWithText(TextButton, '元に戻す').at(1),
-      gone: true,
-    );
-    await tester.tap(find.widgetWithText(TextButton, '元に戻す'));
+    final restoreButtons = find.widgetWithText(TextButton, '元に戻す');
+    expect(restoreButtons, findsNWidgets(2));
+    await tester.tap(restoreButtons.first);
+    await pumpUntilTrue(tester, () => restoreButtons.evaluate().length == 1);
+    await tester.tap(restoreButtons);
     await pumpUntil(tester, find.text('削除済みのメモはありません'));
 
     await pressBack(tester);
@@ -293,10 +291,14 @@ void main() {
     expect(fileName, endsWith('.zip'));
     expect(bytes.length, greaterThan(audioBytes.length + imageBytes.length));
 
+    // メモを消し、添付ファイルも端末から無くした状態にする。
     await clearAllData();
-    await audioFile.delete();
-    await imageFile.delete();
+    for (final file in [audioFile, imageFile]) {
+      if (await file.exists()) await file.delete();
+    }
     expect(await memos.fetchMemos(), isEmpty);
+    expect(await audioFile.exists(), isFalse);
+    expect(await imageFile.exists(), isFalse);
 
     final (memoCount, _) = await service.restoreFromBackup(bytes);
     expect(memoCount, 1);

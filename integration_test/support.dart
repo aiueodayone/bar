@@ -29,6 +29,18 @@ Future<void> pumpUntil(
   await tester.pumpAndSettle();
 }
 
+/// [condition] が成り立つまで待つ。
+Future<void> pumpUntilTrue(
+  WidgetTester tester,
+  bool Function() condition,
+) async {
+  for (var i = 0; i < 150; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (condition()) break;
+  }
+  await tester.pumpAndSettle();
+}
+
 /// アプリを最初から立ち上げ直す(毎回あたらしい画面の木を作る。同じ
 /// `const MemoApp()` を渡すだけだと前のテストの状態が使い回される)。
 ///
