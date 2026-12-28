@@ -2,17 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'providers/app_lock_provider.dart';
 import 'providers/app_settings_provider.dart';
 import 'providers/genre_provider.dart';
 import 'providers/memo_provider.dart';
-import 'screens/app_lock_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/ad_consent_service.dart';
 import 'services/settings_service.dart';
+import 'theme/app_theme_data.dart';
+import 'widgets/app_lock_gate.dart';
 
 void main() {
   // 想定していない箇所で例外が出ても、アプリ全体が落ちるのではなく
@@ -378,25 +380,17 @@ class MemoApp extends StatelessWidget {
             title: '手もとメモ',
             debugShowCheckedModeBanner: false,
             locale: const Locale('ja', 'JP'),
+            supportedLocales: const [Locale('ja', 'JP')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             themeMode: appSettings.darkModeEnabled
                 ? ThemeMode.dark
                 : ThemeMode.light,
-            theme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(seedColor: seedColor),
-              scaffoldBackgroundColor: Colors.white,
-              useMaterial3: true,
-              fontFamily: 'NotoSansJP',
-            ),
-            darkTheme: ThemeData(
-              colorScheme: ColorScheme.fromSeed(
-                seedColor: seedColor,
-                brightness: Brightness.dark,
-              ),
-              scaffoldBackgroundColor: Colors.black,
-              useMaterial3: true,
-              fontFamily: 'NotoSansJP',
-            ),
-            home: const _AppLockGate(child: _AppEntryPoint()),
+            theme: buildAppTheme(seedColor, Brightness.light),
+            darkTheme: buildAppTheme(seedColor, Brightness.dark),
+            navigatorKey: _rootNavigatorKey,
+            builder: (context, child) =>
+                AppLockGate(navigatorKey: _rootNavigatorKey, child: child!),
+            home: const _AppEntryPoint(),
           );
         },
       ),
@@ -404,47 +398,7 @@ class MemoApp extends StatelessWidget {
   }
 }
 
-/// アプリロックが有効なときに、起動時とバックグラウンド復帰時に
-/// [AppLockScreen] を割り込ませる。
-class _AppLockGate extends StatefulWidget {
-  const _AppLockGate({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_AppLockGate> createState() => _AppLockGateState();
-}
-
-class _AppLockGateState extends State<_AppLockGate>
-    with WidgetsBindingObserver {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // バックグラウンドに退避したタイミングで再ロックする。他人に端末を
-    // 渡した/置き忘れた場合でも、次にアプリを開く際は必ずパスワードを
-    // 要求するようにするため。
-    if (state == AppLifecycleState.paused) {
-      context.read<AppLockProvider>().lock();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isLocked = context.watch<AppLockProvider>().isLocked;
-    return isLocked ? const AppLockScreen() : widget.child;
-  }
-}
+final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 
 /// 初回起動かどうかを判定し、オンボーディングかホーム画面のどちらかを表示する。
 class _AppEntryPoint extends StatefulWidget {

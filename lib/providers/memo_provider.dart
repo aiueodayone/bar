@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../data/memo_image_repository.dart';
 import '../data/memo_repository.dart';
 import '../models/memo.dart';
+import '../services/image_service.dart';
 
 /// ごみ箱に入れたメモを保持しておく期間。これを過ぎると自動的に完全削除
 /// される。
@@ -46,18 +47,43 @@ class MemoProvider extends ChangeNotifier {
   bool _isLoading = false;
   bool get isLoading => _isLoading;
 
+  /// まだ一度も読み込みが終わっていない間だけ true。一覧画面はこの間だけ
+  /// 読み込み中の表示を出す。検索やお気に入りの切り替えのたびに一覧を
+  /// 読み込み中表示に差し替えると、画面がちらつき、スクロール位置も
+  /// 先頭に戻ってしまうため、2回目以降は前の一覧を出したまま差し替える。
+  bool _hasLoadedOnce = false;
+  bool get isInitialLoading => !_hasLoadedOnce;
+
   Timer? _debounce;
+  int _loadSeq = 0;
 
   Future<void> load() async {
+    // 検索の入力中など load() が続けて呼ばれると、先に始めた読み込みが
+    // 後から終わって古い結果で上書きしてしまうことがある。最後に始めた
+    // 読み込みの結果だけを採用する。
+    final seq = ++_loadSeq;
     _isLoading = true;
     notifyListeners();
-    _memos = await _repository.fetchMemos(
-      genreId: _genreFilter,
-      searchQuery: _searchQuery,
-      favoritesOnly: _favoritesOnly,
-      attachmentFilters: _attachmentFilters,
-    );
+    final List<Memo> memos;
+    try {
+      memos = await _repository.fetchMemos(
+        genreId: _genreFilter,
+        searchQuery: _searchQuery,
+        favoritesOnly: _favoritesOnly,
+        attachmentFilters: _attachmentFilters,
+      );
+    } catch (_) {
+      if (seq == _loadSeq) {
+        _isLoading = false;
+        _hasLoadedOnce = true;
+        notifyListeners();
+      }
+      rethrow;
+    }
+    if (seq != _loadSeq) return;
+    _memos = memos;
     _isLoading = false;
+    _hasLoadedOnce = true;
     notifyListeners();
   }
 
@@ -79,6 +105,15 @@ class MemoProvider extends ChangeNotifier {
   /// 添付種別フィルタ(音声/写真/動画)を一括で設定する。複数選択可。
   void setAttachmentFilters(Set<MemoAttachmentFilter> filters) {
     _attachmentFilters = filters;
+    load();
+  }
+
+  /// お気に入り・添付の絞り込みが1つでも有効か(ジャンルと検索は含まない)。
+  bool get hasActiveFilters => _favoritesOnly || _attachmentFilters.isNotEmpty;
+
+  void clearFilters() {
+    _favoritesOnly = false;
+    _attachmentFilters = {};
     load();
   }
 
@@ -143,10 +178,7 @@ class MemoProvider extends ChangeNotifier {
       }
     }
     for (final image in images) {
-      final file = File(image.path);
-      if (await file.exists()) {
-        await file.delete();
-      }
+      await ImageService.deleteAttachmentFile(image.path);
     }
     await loadTrash();
   }
@@ -166,10 +198,7 @@ class MemoProvider extends ChangeNotifier {
         }
       }
       for (final image in images) {
-        final file = File(image.path);
-        if (await file.exists()) {
-          await file.delete();
-        }
+        await ImageService.deleteAttachmentFile(image.path);
       }
     }
   }

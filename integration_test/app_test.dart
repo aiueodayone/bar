@@ -45,17 +45,16 @@ void main() {
     await tester.enterText(textFields.at(1), content);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.check));
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
 
     // ホームに戻り、作成したメモが一覧に出ていることを確認する。
     expect(find.text(title), findsOneWidget);
 
-    // お気に入りに登録する(AppBar側の絞り込みアイコンと紛れないよう、
-    // MemoListItem の中だけを探す)。
+    // お気に入りに登録する。
     final favoriteIcon = find.descendant(
       of: find.byType(MemoListItem),
-      matching: find.byIcon(Icons.star_border),
+      matching: find.byIcon(Icons.star_border_rounded),
     );
     expect(favoriteIcon, findsOneWidget);
     await tester.tap(favoriteIcon);
@@ -63,19 +62,31 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(MemoListItem),
-        matching: find.byIcon(Icons.star),
+        matching: find.byIcon(Icons.star_rounded),
       ),
       findsOneWidget,
     );
 
-    // 一覧からの複数選択削除(長押し)は、一覧アイテム内の他のタップ領域
-    // (お気に入りボタンなど)とのジェスチャー競合でCI上の仮想端末だと
-    // 不安定だったため、より単純で確実な経路(編集画面を開いて削除)を使う。
-    await tester.tap(find.text(title));
+    // 検索欄で絞り込める(一致しない語では一覧から消え、消すと戻る)。
+    final searchField = find.byType(TextField);
+    // 検索は入力が止まってから少し待って実行されるので、その分を待つ。
+    await tester.enterText(searchField, 'どこにもない語');
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
-    expect(find.text('メモを編集'), findsOneWidget);
+    expect(find.byType(MemoListItem), findsNothing);
+    await tester.enterText(searchField, '');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.byType(MemoListItem), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.delete_outline));
+    // メモを開き、メニューから削除する。
+    await tester.tap(find.byType(MemoListItem));
+    await tester.pumpAndSettle();
+    expect(find.text(content), findsOneWidget);
+
+    await tester.tap(find.byTooltip('その他'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('削除'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, '削除'));
     await tester.pumpAndSettle();

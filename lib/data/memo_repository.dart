@@ -76,15 +76,16 @@ class MemoRepository {
   /// 一覧画面(MemoListItem)で添付の種類(写真・動画)をアイコンで示す
   /// ための情報を、1回のクエリでまとめて取得して付与する。1件ずつ
   /// memo_images を問い合わせる(N+1)のを避けるため。
+  ///
+  /// メモのIDを `IN (?, ?, …)` で並べて絞り込むことはしない。SQLite には
+  /// 1つのSQL文に渡せる値の数に上限があり(Android 11 以前に入っている
+  /// SQLite では999個)、メモが1000件を超えた時点でこのクエリが失敗して
+  /// 一覧が一切表示できなくなるため。添付の表は全体を読んでも小さい。
   Future<List<Memo>> _withAttachmentFlags(Database db, List<Memo> memos) async {
     if (memos.isEmpty) return memos;
 
-    final ids = memos.map((m) => m.id).toList();
-    final placeholders = List.filled(ids.length, '?').join(',');
     final rows = await db.rawQuery(
-      'SELECT DISTINCT memo_id, type FROM memo_images '
-      'WHERE memo_id IN ($placeholders)',
-      ids,
+      'SELECT DISTINCT memo_id, type FROM memo_images',
     );
 
     final imageMemoIds = <String>{};
@@ -175,13 +176,25 @@ class MemoRepository {
   Future<void> softDeleteMemos(List<String> ids) async {
     if (ids.isEmpty) return;
     final db = await _dbHelper.database;
-    final placeholders = List.filled(ids.length, '?').join(',');
-    await db.update(
-      'memos',
-      {'deleted_at': DateTime.now().millisecondsSinceEpoch},
-      where: 'id IN ($placeholders)',
-      whereArgs: ids,
-    );
+    final deletedAt = DateTime.now().millisecondsSinceEpoch;
+    // 1つのSQL文に渡せる値の数には上限がある(古い SQLite では999個)ので、
+    // 大量に選択された場合に備えて分割して実行する。
+    const chunkSize = 500;
+    await db.transaction((txn) async {
+      for (var start = 0; start < ids.length; start += chunkSize) {
+        final end = start + chunkSize > ids.length
+            ? ids.length
+            : start + chunkSize;
+        final chunk = ids.sublist(start, end);
+        final placeholders = List.filled(chunk.length, '?').join(',');
+        await txn.update(
+          'memos',
+          {'deleted_at': deletedAt},
+          where: 'id IN ($placeholders)',
+          whereArgs: chunk,
+        );
+      }
+    });
   }
 
   /// ごみ箱から元に戻す(deleted_at を NULL に戻す)。

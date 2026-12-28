@@ -12,7 +12,7 @@ class ThemeSelectionScreen extends StatelessWidget {
     final settings = context.watch<AppSettingsProvider>();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('テーマ(着せ替え)')),
+      appBar: AppBar(title: const Text('テーマ')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -83,6 +83,7 @@ class ThemeSelectionScreen extends StatelessWidget {
                     ),
                   ),
                   child: Stack(
+                    fit: StackFit.expand,
                     children: [
                       Column(
                         mainAxisAlignment: MainAxisAlignment.center,

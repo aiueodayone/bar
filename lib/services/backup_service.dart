@@ -15,6 +15,7 @@ import '../data/memo_repository.dart';
 import '../models/genre.dart';
 import '../models/memo.dart';
 import '../models/memo_image.dart';
+import 'image_service.dart';
 
 /// バックアップファイル(backup.json)の形式バージョン。
 ///
@@ -440,6 +441,14 @@ class BackupService {
       for (final entry in memosJson) {
         final memoMap = entry as Map<String, dynamic>;
         final memoId = memoMap['id'] as String;
+        // 同じメモが既にこの端末にある場合(同じ端末で復元した場合など)、
+        // いま付いている録音・写真・動画はバックアップの内容に置き換わる。
+        // 置き換えられる側のファイルを消しておかないと、どのメモにも
+        // 属さないファイルとして端末に残り続け、復元のたびに容量を食う。
+        final existingMemo = await _memoRepository.fetchMemoById(memoId);
+        final existingImages = existingMemo == null
+            ? const <MemoImage>[]
+            : await _imageRepository.fetchImagesForMemo(memoId);
         String? restoredAudioPath;
         final audioFileInZip = memoMap['audioFile'] as String?;
         if (audioFileInZip != null) {
@@ -469,11 +478,18 @@ class BackupService {
           isFavorite: memoMap['isFavorite'] as bool? ?? false,
         );
         await _memoRepository.upsertMemo(memo);
+        final oldAudioPath = existingMemo?.audioPath;
+        if (oldAudioPath != null &&
+            oldAudioPath.isNotEmpty &&
+            oldAudioPath != restoredAudioPath) {
+          await _deleteFileIfExists(oldAudioPath);
+        }
 
         // このメモの画像は、バックアップの内容で洗い替える(復元前に既に
         // 付いていた画像は一旦すべて消してから、バックアップの内容を
         // 入れ直す)。
         await _imageRepository.deleteImagesForMemo(memoId);
+        final restoredImagePaths = <String>{};
         final imagesJson = (memoMap['images'] as List<dynamic>?) ?? const [];
         for (var i = 0; i < imagesJson.length; i++) {
           final imageMap = imagesJson[i] as Map<String, dynamic>;
@@ -483,6 +499,7 @@ class BackupService {
           if (stagedPath == null) continue;
           final outPath = p.join(imagesDir.path, p.basename(fileInZip));
           await _moveStagedFile(stagedPath, outPath);
+          restoredImagePaths.add(outPath);
           await _imageRepository.insertImage(
             MemoImage(
               id: p.basenameWithoutExtension(fileInZip),
@@ -495,6 +512,10 @@ class BackupService {
               ),
             ),
           );
+        }
+        for (final image in existingImages) {
+          if (restoredImagePaths.contains(image.path)) continue;
+          await ImageService.deleteAttachmentFile(image.path);
         }
       }
 
@@ -523,6 +544,15 @@ class BackupService {
       } catch (_) {
         // 消せなくても無視する(後で一時ディレクトリごと掃除される)。
       }
+    }
+  }
+
+  Future<void> _deleteFileIfExists(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // 消せなくても復元自体は続ける。
     }
   }
 

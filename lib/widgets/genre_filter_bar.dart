@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/genre.dart';
 
-/// ホーム画面上部に表示するジャンル絞り込みチップ一覧。
+/// ホーム画面上部に表示するジャンル絞り込みの一覧(横スクロール)。
 /// selectedGenreId: null = すべて, 'unassigned' = 未分類, それ以外はジャンルID。
 class GenreFilterBar extends StatelessWidget {
   const GenreFilterBar({
@@ -20,49 +20,130 @@ class GenreFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 48,
+      height: 38,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
-          _buildChip(context, label: 'すべて', value: null),
+          _GenrePill(
+            label: 'すべて',
+            selected: selectedGenreId == null,
+            onTap: () => onSelected(null),
+          ),
           const SizedBox(width: 8),
-          _buildChip(context, label: '未分類', value: 'unassigned'),
+          _GenrePill(
+            label: '未分類',
+            selected: selectedGenreId == 'unassigned',
+            onTap: () => onSelected('unassigned'),
+          ),
           for (final genre in genres) ...[
             const SizedBox(width: 8),
-            _buildChip(
-              context,
+            _GenrePill(
               label: genre.name,
-              value: genre.id,
               color: genre.color,
+              selected: selectedGenreId == genre.id,
+              onTap: () => onSelected(genre.id),
             ),
           ],
           const SizedBox(width: 8),
-          ActionChip(
-            avatar: const Icon(Icons.settings, size: 18),
-            label: const Text('ジャンル管理'),
-            onPressed: onManageGenres,
+          Tooltip(
+            message: 'ジャンルを編集',
+            child: Material(
+              color: Colors.transparent,
+              shape: StadiumBorder(
+                side: BorderSide(color: scheme.outlineVariant),
+              ),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: onManageGenres,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.edit_outlined,
+                        size: 16,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '編集',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildChip(
-    BuildContext context, {
-    required String label,
-    required String? value,
-    Color? color,
-  }) {
-    final selected = selectedGenreId == value;
-    return ChoiceChip(
-      label: Text(label),
+class _GenrePill extends StatelessWidget {
+  const _GenrePill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.color,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
       selected: selected,
-      avatar: color != null
-          ? CircleAvatar(backgroundColor: color, radius: 6)
-          : null,
-      onSelected: (_) => onSelected(value),
+      child: Material(
+        color: selected ? scheme.secondaryContainer : scheme.surfaceContainer,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (color != null) ...[
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected
+                        ? scheme.onSecondaryContainer
+                        : scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

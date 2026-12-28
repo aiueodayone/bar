@@ -229,6 +229,61 @@ void main() {
     expect(await restoredFirstFile.readAsBytes(), firstBytes);
     expect(await restoredSecondFile.readAsBytes(), secondBytes);
   });
+
+  test('restoring onto a device that still has the same memo replaces its '
+      'attachments without leaving the old files behind', () async {
+    final memoRepository = MemoRepository(dbHelper: dbHelper);
+    final genreRepository = GenreRepository(dbHelper: dbHelper);
+    final imageRepository = MemoImageRepository(dbHelper: dbHelper);
+
+    // 実際のアプリと同じく、添付は memo_images/ に「画像IDとは別の名前」で
+    // 置かれている状態から始める。
+    final imagesDir = await Directory('${tempDir.path}/memo_images')
+        .create(recursive: true);
+    final original = File('${imagesDir.path}/picked-file-name.jpg');
+    await original.writeAsBytes(List<int>.generate(40, (i) => i));
+
+    await memoRepository.upsertMemo(
+      Memo(
+        id: 'm-same-device',
+        title: '同じ端末で復元',
+        content: '',
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    await imageRepository.insertImage(
+      MemoImage(
+        id: 'img-same-device',
+        memoId: 'm-same-device',
+        path: original.path,
+        sortOrder: 0,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    final service = BackupService(
+      memoRepository: memoRepository,
+      genreRepository: genreRepository,
+      imageRepository: imageRepository,
+    );
+    final (bytes, _) = await service.createBackupBytes();
+
+    // メモも添付も消さずに、そのまま2回復元する。
+    await service.restoreFromBackup(bytes);
+    await service.restoreFromBackup(bytes);
+
+    final restored = await imageRepository.fetchImagesForMemo('m-same-device');
+    expect(restored, hasLength(1));
+    expect(await File(restored.single.path).exists(), isTrue);
+
+    final filesLeft = await imagesDir
+        .list()
+        .where((e) => e is File)
+        .map((e) => e.path)
+        .toList();
+    expect(filesLeft, [restored.single.path]);
+  });
 }
 
 bool _containsSubsequence(List<int> haystack, List<int> needle) {

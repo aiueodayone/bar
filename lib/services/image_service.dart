@@ -39,14 +39,19 @@ class ImageService {
     return destPath;
   }
 
-  Future<void> deleteFile(String path) async {
+  Future<void> deleteFile(String path) => deleteAttachmentFile(path);
+
+  /// 添付ファイル(写真・動画)を、動画のサムネイルごと削除する。
+  /// 画面を持たない処理(完全削除・バックアップ復元)からも使えるよう
+  /// static にしてある。
+  static Future<void> deleteAttachmentFile(String path) async {
     final file = File(path);
     if (await file.exists()) {
       await file.delete();
     }
     // 動画ならサムネイルも一緒に消す(写真の場合は最初から存在しないので
     // 単なる no-op)。
-    final thumb = File(_thumbnailPathFor(path));
+    final thumb = File(thumbnailPathFor(path));
     if (await thumb.exists()) {
       await thumb.delete();
     }
@@ -60,7 +65,7 @@ class ImageService {
   /// null を返す。呼び出し側は再生アイコンだけのプレースホルダーに
   /// フォールバックすること。
   Future<String?> ensureVideoThumbnail(String videoPath) async {
-    final thumbPath = _thumbnailPathFor(videoPath);
+    final thumbPath = thumbnailPathFor(videoPath);
     if (await File(thumbPath).exists()) return thumbPath;
     try {
       return await VideoThumbnail.thumbnailFile(
@@ -77,7 +82,7 @@ class ImageService {
 
   /// 動画ファイルと同じディレクトリに、拡張子だけ変えた決まったパスを
   /// 返す(DBにサムネイル用の列を増やさずに済むようにするため)。
-  String _thumbnailPathFor(String videoPath) {
+  static String thumbnailPathFor(String videoPath) {
     final dir = p.dirname(videoPath);
     final name = p.basenameWithoutExtension(videoPath);
     return p.join(dir, '$name.thumb.jpg');

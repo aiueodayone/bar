@@ -21,7 +21,9 @@ class PurchaseService {
     : _settingsService = settingsService ?? SettingsService();
 
   final SettingsService _settingsService;
-  final InAppPurchase _iap = InAppPurchase.instance;
+  // 使うときまで取得しない(生成時に取得すると、課金を使わない画面の
+  // テストでも Play 課金への接続が始まってしまう)。
+  late final InAppPurchase _iap = InAppPurchase.instance;
   StreamSubscription<List<PurchaseDetails>>? _subscription;
 
   final _adsRemovedController = StreamController<bool>.broadcast();
@@ -71,10 +73,21 @@ class PurchaseService {
   Future<void> _buy(ProductDetails? product) async {
     if (product == null) return;
     final purchaseParam = PurchaseParam(productDetails: product);
-    await _iap.buyNonConsumable(purchaseParam: purchaseParam);
+    try {
+      await _iap.buyNonConsumable(purchaseParam: purchaseParam);
+    } catch (_) {
+      // ストアに接続できない等。購入は成立していないので何もしない
+      // (成立した場合は purchaseStream 経由で反映される)。
+    }
   }
 
-  Future<void> restorePurchases() => _iap.restorePurchases();
+  Future<void> restorePurchases() async {
+    try {
+      await _iap.restorePurchases();
+    } catch (_) {
+      // ストアに接続できない等。復元できる購入が無いのと同じ扱いにする。
+    }
+  }
 
   Future<void> _handlePurchaseUpdates(List<PurchaseDetails> purchases) async {
     for (final purchase in purchases) {

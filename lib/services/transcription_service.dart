@@ -38,17 +38,30 @@ class TranscriptionService {
       return;
     }
 
+    // 展開は別名のフォルダに行い、最後まで成功してから本来の名前に
+    // 付け替える。本来のフォルダへ直接展開すると、途中でアプリが終了
+    // した場合に「中途半端なモデル」が残り、それを準備済みと誤認して
+    // 以後ずっと文字起こしに失敗し続ける(再ダウンロードもされない)。
+    final extractingDir = Directory('${modelDir.path}.extracting');
+    if (await extractingDir.exists()) {
+      await extractingDir.delete(recursive: true);
+    }
+    if (await modelDir.exists()) {
+      await modelDir.delete(recursive: true);
+    }
+
     // フルサイズモデルは約1GB。zip全体をメモリ上の List<int> に貯めてから
     // 展開すると、ダウンロード分＋展開時の一時コピー分で端末のメモリを
     // 圧迫し OOM で落ちかねないため、いったんディスクへストリーミング
     // 保存し、zip の展開もファイルから直接ストリーミングで行う。
     final zipFile = await _downloadToTempFile(modelUrl, onProgress);
+    final extractingPath = extractingDir.path;
     try {
       await Isolate.run(() {
         final inputStream = InputFileStream(zipFile.path);
         try {
           final archive = ZipDecoder().decodeBuffer(inputStream);
-          _extractModelArchive(archive, modelDir.path);
+          _extractModelArchive(archive, extractingPath);
         } finally {
           inputStream.close();
         }
@@ -62,9 +75,10 @@ class TranscriptionService {
     // 配布元が zip 内部のトップレベルフォルダ名を変更した場合など、
     // 展開しても想定のパスにモデルが現れないことがある。ここで確定させて
     // おかないと、次に文字起こしを実行した瞬間に分かりにくいエラーになる。
-    if (!await modelDir.exists() || await modelDir.list().isEmpty) {
+    if (!await extractingDir.exists() || await extractingDir.list().isEmpty) {
       throw StateError('モデルの展開に失敗しました。お手数ですが、もう一度お試しください');
     }
+    await extractingDir.rename(modelDir.path);
   }
 
   /// zip 内のトップレベルフォルダ名がこちらの想定([modelName])と一致しなくても
@@ -90,7 +104,7 @@ class TranscriptionService {
 
   Future<bool> isModelReady() async {
     final modelDir = await _modelDirectory();
-    return modelDir.exists();
+    return await modelDir.exists() && !(await modelDir.list().isEmpty);
   }
 
   Future<void> _loadModelIfNeeded() async {
@@ -100,7 +114,15 @@ class TranscriptionService {
       throw StateError('文字起こしモデルがまだダウンロードされていません');
     }
     final vosk = VoskFlutterPlugin.instance();
-    _model = await vosk.createModel(modelDir.path);
+    try {
+      _model = await vosk.createModel(modelDir.path);
+    } catch (_) {
+      // モデルのファイルが壊れている(以前の版で展開が途中で止まった等)。
+      // 残しておくと何度試しても同じ失敗になるので削除し、次回の
+      // 文字起こしで改めてダウンロードできるようにする。
+      await modelDir.delete(recursive: true);
+      throw StateError('文字起こし用のデータが壊れていたため削除しました。もう一度お試しください');
+    }
   }
 
   /// 録音済みの WAV ファイル(16bit PCM, モノラル)からテキストを書き起こす。
@@ -151,6 +173,9 @@ class TranscriptionService {
     try {
       final request = http.Request('GET', Uri.parse(url));
       final response = await client.send(request);
+      if (response.statusCode != 200) {
+        throw StateError('ダウンロードできませんでした(サーバーの応答: ${response.statusCode})');
+      }
       final total = response.contentLength ?? 0;
       var received = 0;
 

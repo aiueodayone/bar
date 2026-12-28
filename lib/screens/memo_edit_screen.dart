@@ -10,6 +10,7 @@ import 'package:video_player/video_player.dart';
 
 import '../data/memo_image_repository.dart';
 import '../data/memo_repository.dart';
+import '../models/genre.dart';
 import '../models/memo.dart';
 import '../models/memo_image.dart';
 import '../providers/app_settings_provider.dart';
@@ -20,6 +21,7 @@ import '../services/export_service.dart';
 import '../services/image_service.dart';
 import '../services/playback_service.dart';
 import '../services/transcription_service.dart';
+import '../utils/memo_date.dart';
 import '../widgets/banner_ad_widget.dart';
 import '../widgets/genre_edit_dialog.dart';
 import '../widgets/recording_waveform.dart';
@@ -50,6 +52,11 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   Memo? _original;
   bool _isLoading = true;
   bool _saved = false;
+  // 保存中の二重実行と、画面を閉じ始めた後の再実行を防ぐ。保存ボタンを
+  // 素早く2回押すと保存→画面を閉じる処理が2回走り、一覧画面まで閉じて
+  // しまう(真っ黒な画面になる)ことがあるため。
+  bool _isSaving = false;
+  bool _isClosing = false;
   // _autosaveBeforeLeavingApp が、まだ一度も保存されていなかった新規
   // メモの行を先行して作った場合に true。_save() 側で「結局何も
   // 追加されなかった」場合の後始末に使う。
@@ -67,6 +74,8 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   List<MemoImage> _initialImages = [];
   Set<String> _initialImageIds = {};
   bool _isPickingImages = false;
+  // この画面で写真・動画を追加/削除したか。
+  bool _attachmentsChanged = false;
   // 動画サムネイルは生成に多少時間がかかるため、画像IDごとにFutureを
   // キャッシュしておく。build() のたびに新しい Future を作ってしまうと、
   // 生成済みでもそのたびに FutureBuilder が一瞬ローディング表示に戻って
@@ -74,6 +83,9 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   final Map<String, Future<String?>> _videoThumbnailFutures = {};
 
   bool _isPlaying = false;
+  // 一時停止中かどうか。再生ボタンで「続きから」再開するために持つ
+  // (これが無いと、一時停止のあと必ず最初から再生し直しになる)。
+  bool _isPaused = false;
   StreamSubscription<void>? _playbackCompleteSub;
 
   bool _isTranscribing = false;
@@ -87,13 +99,11 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     // 再生位置(onPositionChanged)は高頻度に更新されるため、画面全体を
     // 再ビルドしないよう _PlaybackSlider 側で個別に購読・保持する。
     _playbackCompleteSub = _playbackService.onComplete.listen((_) {
-      if (mounted) setState(() => _isPlaying = false);
-    });
-    // 本文欄の入力中はキーボードで画面が狭くなるため、添付ボタンの
-    // 大きなカードを畳んで邪魔にならないようにする(フォーカスが外れたら
-    // 元に戻す)。
-    _contentFocusNode.addListener(() {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _isPaused = false;
+      });
     });
   }
 
@@ -118,6 +128,16 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
       final draft = context.read<MemoProvider>().createDraft();
       _original = draft;
       _selectedGenreId = draft.genreId;
+    }
+    if (!mounted) return;
+    if (_original == null) {
+      // 開こうとしたメモが既に無い(完全に削除された等)。このまま画面を
+      // 出すと保存も戻るもできず操作不能になるので、すぐ閉じて知らせる。
+      _isClosing = true;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop();
+      messenger.showSnackBar(const SnackBar(content: Text('このメモは見つかりませんでした')));
+      return;
     }
     setState(() => _isLoading = false);
   }
@@ -144,9 +164,16 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     super.dispose();
   }
 
+  /// 利用者に見せるエラー文。StateError は「Bad state: 」という英語の
+  /// 前置きが付くので、中身のメッセージだけを取り出す。
+  String _describe(Object error) {
+    return error is StateError ? error.message : error.toString();
+  }
+
   Future<void> _toggleRecording() async {
     if (_isRecording) {
       final (path, durationMs) = await _audioService.stop();
+      if (!mounted) return;
       setState(() {
         _isRecording = false;
         if (path != null) {
@@ -162,8 +189,9 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
       setState(() => _isRecording = true);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('録音を開始できませんでした: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('録音を開始できませんでした: ${_describe(e)}')),
+        );
       }
     }
   }
@@ -201,6 +229,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
       _audioPath = null;
       _audioDurationMs = null;
       _isPlaying = false;
+      _isPaused = false;
     });
   }
 
@@ -208,10 +237,22 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     if (_audioPath == null) return;
     if (_isPlaying) {
       await _playbackService.pause();
-      setState(() => _isPlaying = false);
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _isPaused = true;
+      });
     } else {
-      await _playbackService.play(_audioPath!);
-      setState(() => _isPlaying = true);
+      if (_isPaused) {
+        await _playbackService.resume();
+      } else {
+        await _playbackService.play(_audioPath!);
+      }
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = true;
+        _isPaused = false;
+      });
     }
   }
 
@@ -260,8 +301,9 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
         );
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('モデルのダウンロードに失敗しました: $e')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('ダウンロードに失敗しました: ${_describe(e)}')),
+          );
         }
         setState(() => _isDownloadingModel = false);
         return;
@@ -284,8 +326,9 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('文字起こしに失敗しました: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('文字起こしに失敗しました: ${_describe(e)}')),
+        );
       }
     } finally {
       if (mounted) setState(() => _isTranscribing = false);
@@ -293,8 +336,32 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   }
 
   Future<void> _save() async {
+    if (_isSaving || _isClosing) return;
+    _isSaving = true;
+    try {
+      await _saveAndClose();
+    } finally {
+      _isSaving = false;
+    }
+  }
+
+  Future<void> _saveAndClose() async {
     final original = _original;
     if (original == null) return;
+
+    // 録音中のまま保存・戻るをした場合、録音を止めて今回の保存に含める
+    // (止めずに画面を閉じると、その録音は保存されないまま失われる)。
+    if (_isRecording) {
+      final (path, durationMs) = await _audioService.stop();
+      _isRecording = false;
+      if (path != null) {
+        _audioPath = path;
+        _audioDurationMs = durationMs;
+      }
+      if (mounted) setState(() {});
+    }
+    if (!mounted) return;
+    final memoProvider = context.read<MemoProvider>();
 
     final title = _titleController.text.trim();
     final content = _contentController.text.trim();
@@ -313,38 +380,84 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
           await _imageService.deleteFile(image.path);
         }
         await _repository.deleteMemo(original.id);
+      } else if (widget.memoId != null) {
+        // 既存のメモの中身をすべて消して戻った場合。空のメモを一覧に
+        // 残しても意味がないので「削除済み」に移す(消す前の内容のまま
+        // 入るので、間違えて消した場合は元に戻せる)。以前はここで何も
+        // せず閉じていたため、消したはずの内容が黙って元に戻っていた。
+        final messenger = ScaffoldMessenger.of(context);
+        _saved = true;
+        await memoProvider.deleteMemo(original.id);
+        messenger.showSnackBar(
+          const SnackBar(content: Text('空になったメモを「削除済み」に移動しました')),
+        );
       }
-      if (mounted) Navigator.of(context).pop();
+      _close();
       return;
     }
 
-    final memo = original.copyWith(
-      title: title,
-      content: content,
-      genreId: _selectedGenreId,
-      clearGenre: _selectedGenreId == null,
-      audioPath: _audioPath,
-      audioDurationMs: _audioDurationMs,
-      clearAudio: _audioPath == null,
-      isFavorite: _isFavorite,
-    );
+    final genreId = _existingGenreId();
+
+    // 既存のメモを開いて何も変えずに戻っただけなら保存しない。保存すると
+    // 更新日時が今の時刻になり、見ただけのメモが一覧の先頭に移動して
+    // 「いつ書いたメモか」も分からなくなってしまう。
+    final contentUnchanged =
+        widget.memoId != null &&
+        !_createdMemoRow &&
+        !_attachmentsChanged &&
+        title == original.title &&
+        content == original.content &&
+        genreId == original.genreId &&
+        _audioPath == original.audioPath;
 
     try {
-      await context.read<MemoProvider>().saveMemo(memo);
-      await _persistImageChanges();
+      if (contentUnchanged) {
+        // お気に入りだけ変えた場合は、更新日時を変えずに星だけ反映する。
+        if (_isFavorite != original.isFavorite) {
+          await memoProvider.toggleFavorite(original);
+        }
+      } else {
+        await memoProvider.saveMemo(
+          original.copyWith(
+            title: title,
+            content: content,
+            genreId: genreId,
+            clearGenre: genreId == null,
+            audioPath: _audioPath,
+            audioDurationMs: _audioDurationMs,
+            clearAudio: _audioPath == null,
+            isFavorite: _isFavorite,
+          ),
+        );
+        await _persistImageChanges();
+      }
     } catch (e) {
       // 保存が失敗しても無反応に見えないよう、必ず利用者に伝える。
       // ここで画面を閉じてしまうと入力内容がそのまま失われるので、
       // 閉じずに編集画面に留まらせる(再試行できるように)。
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('保存に失敗しました: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('保存に失敗しました: ${_describe(e)}')));
       }
       return;
     }
 
     _saved = true;
-    if (mounted) Navigator.of(context).pop();
+    _close();
+  }
+
+  /// 選択中のジャンル。既に削除されたジャンルを指している場合は未分類
+  /// (null)として扱う(存在しないジャンルのまま保存しようとすると
+  /// データベースの制約で保存自体が失敗するため)。
+  String? _existingGenreId() {
+    return context.read<GenreProvider>().byId(_selectedGenreId)?.id;
+  }
+
+  void _close() {
+    if (!mounted || _isClosing) return;
+    _isClosing = true;
+    Navigator.of(context).pop();
   }
 
   /// 編集中に追加・削除した画像を確定させる。既存の画像で一覧から
@@ -363,56 +476,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     }
   }
 
-  /// 「音声メモを録音」「写真・動画を追加」の入口を1つにまとめた
-  /// ボトムシート。既に音声が録音済みのときは「音声メモを録音」の
-  /// 選択肢自体を出さない(録音は1メモにつき1つのみのため)。
-  Future<void> _addAttachment() async {
-    final hasAudio = _audioPath != null;
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!hasAudio)
-              ListTile(
-                leading: const Icon(Icons.mic_outlined),
-                title: const Text('音声メモを録音'),
-                onTap: () => Navigator.of(sheetContext).pop('audio'),
-              ),
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('写真を撮影'),
-              onTap: () => Navigator.of(sheetContext).pop('photo_camera'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.videocam_outlined),
-              title: const Text('動画を撮影'),
-              onTap: () => Navigator.of(sheetContext).pop('video_camera'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('写真をギャラリーから選ぶ'),
-              onTap: () => Navigator.of(sheetContext).pop('photo_gallery'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.video_library_outlined),
-              title: const Text('動画をギャラリーから選ぶ'),
-              onTap: () => Navigator.of(sheetContext).pop('video_gallery'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (choice == null) return;
-    if (choice == 'audio') {
-      await _toggleRecording();
-      return;
-    }
-    await _pickImages(choice);
-  }
-
-  /// 画像一覧の末尾の「+」タイル用(写真・動画のみの選択肢)。
+  /// 写真・動画の追加方法(撮影 / ギャラリー)を選ぶシート。
   Future<void> _pickImagesFromButton() async {
     final source = await showModalBottomSheet<String>(
       context: context,
@@ -500,6 +564,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
         // など)追加しようとカメラ/ギャラリーを再度開いた際に状態が
         // 失われても、既に追加したものまで一緒に消えないようにするため。
         await _imageRepository.insertImage(image);
+        _attachmentsChanged = true;
         _images.add(image);
         _initialImages.add(image);
         _initialImageIds.add(image.id);
@@ -528,11 +593,12 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     }
     final title = _titleController.text.trim();
     final content = _contentController.text.trim();
+    final genreId = _existingGenreId();
     final memo = original.copyWith(
       title: title,
       content: content,
-      genreId: _selectedGenreId,
-      clearGenre: _selectedGenreId == null,
+      genreId: genreId,
+      clearGenre: genreId == null,
       audioPath: _audioPath,
       audioDurationMs: _audioDurationMs,
       clearAudio: _audioPath == null,
@@ -570,7 +636,10 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
       await _imageService.deleteFile(image.path);
     }
     _videoThumbnailFutures.remove(image.id);
-    setState(() => _images.removeWhere((i) => i.id == image.id));
+    setState(() {
+      _attachmentsChanged = true;
+      _images.removeWhere((i) => i.id == image.id);
+    });
   }
 
   Future<String?> _videoThumbnailFuture(MemoImage image) {
@@ -585,7 +654,12 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     // 鳴ってしまう(動画には自前の音声がある)ため、先に止めておく。
     if (_isPlaying) {
       await _playbackService.pause();
-      if (mounted) setState(() => _isPlaying = false);
+      if (mounted) {
+        setState(() {
+          _isPlaying = false;
+          _isPaused = true;
+        });
+      }
     }
     if (!mounted) return;
     if (image.isVideo) {
@@ -692,13 +766,20 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     if (!mounted) return;
     final genre = context.read<GenreProvider>().byId(_selectedGenreId);
     final memo = _currentMemoSnapshot();
-    await _exportService.shareMemo(
-      memo: memo,
-      genre: genre,
-      includeText: shareText,
-      includeAudio: shareAudio,
-      images: shareAttachments ? _images : const [],
-    );
+    try {
+      await _exportService.shareMemo(
+        memo: memo,
+        genre: genre,
+        includeText: shareText,
+        includeAudio: shareAudio,
+        images: shareAttachments ? _images : const [],
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('共有できませんでした')));
+      }
+    }
   }
 
   Future<void> _delete() async {
@@ -706,7 +787,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('このメモを削除しますか?'),
-        content: const Text('削除済みボックスに移動します。5日以内なら設定画面から復元できます。'),
+        content: const Text('「削除済み」に移動します。5日以内なら設定から元に戻せます。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -719,12 +800,22 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
         ],
       ),
     );
-    if (!mounted) return;
-    if (confirmed ?? false) {
-      _saved = true;
-      await context.read<MemoProvider>().deleteMemo(widget.memoId!);
-      if (mounted) Navigator.of(context).pop();
+    if (!mounted || confirmed != true || _isClosing) return;
+    if (_isRecording) {
+      await _audioService.cancel();
+      _isRecording = false;
     }
+    // この画面で録り直した(まだメモに保存していない)録音は、メモごと
+    // 削除するなら不要。消さないとファイルだけが端末に残り続ける。
+    final audioPath = _audioPath;
+    if (audioPath != null && audioPath != _initialAudioPath) {
+      await _playbackService.stop();
+      await _audioService.deleteFile(audioPath);
+    }
+    if (!mounted) return;
+    _saved = true;
+    await context.read<MemoProvider>().deleteMemo(widget.memoId!);
+    _close();
   }
 
   /// ジャンル選択などと同様、ここでは画面の状態を切り替えるだけで、
@@ -741,37 +832,64 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
 
     final genreProvider = context.watch<GenreProvider>();
     final adsRemoved = context.watch<AppSettingsProvider>().adsRemoved;
+    final scheme = Theme.of(context).colorScheme;
+    final genre = genreProvider.byId(_selectedGenreId);
 
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         // 戻る操作(システムのバックジェスチャー・戻るボタン)でも、
-        // チェックマークをタップしたのと同じように保存する。そうしないと
+        // 「保存」を押したのと同じように保存する。そうしないと
         // 「保存し忘れて戻ったら内容が消えていた」という事故になりうる。
         _save();
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.memoId == null ? '新規メモ' : 'メモを編集'),
           actions: [
             IconButton(
-              icon: Icon(_isFavorite ? Icons.star : Icons.star_border),
-              color: _isFavorite ? Colors.amber : null,
+              icon: Icon(
+                _isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
+              ),
+              color: _isFavorite ? const Color(0xFFF2A900) : null,
               tooltip: _isFavorite ? 'お気に入りを解除' : 'お気に入りに登録',
               onPressed: _toggleFavorite,
             ),
-            IconButton(
-              icon: const Icon(Icons.ios_share),
-              tooltip: '共有',
-              onPressed: _shareMemo,
+            // 共有・削除は保存ほど頻繁には使わないので、メニューにまとめて
+            // 上部に並ぶアイコンを減らす。
+            PopupMenuButton<_MemoMenuAction>(
+              tooltip: 'その他',
+              onSelected: (action) {
+                switch (action) {
+                  case _MemoMenuAction.share:
+                    _shareMemo();
+                  case _MemoMenuAction.delete:
+                    _delete();
+                }
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: _MemoMenuAction.share,
+                  child: _MenuRow(icon: Icons.ios_share, label: '共有'),
+                ),
+                if (widget.memoId != null)
+                  const PopupMenuItem(
+                    value: _MemoMenuAction.delete,
+                    child: _MenuRow(icon: Icons.delete_outline, label: '削除'),
+                  ),
+              ],
             ),
-            if (widget.memoId != null)
-              IconButton(
-                icon: const Icon(Icons.delete_outline),
-                onPressed: _delete,
+            Padding(
+              padding: const EdgeInsets.only(left: 4, right: 12),
+              child: FilledButton(
+                onPressed: _save,
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                ),
+                child: const Text('保存'),
               ),
-            IconButton(icon: const Icon(Icons.check), onPressed: _save),
+            ),
           ],
         ),
         body: GestureDetector(
@@ -783,54 +901,47 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
+                    Row(
                       children: [
-                        ChoiceChip(
-                          label: const Text('未分類'),
-                          selected: _selectedGenreId == null,
-                          onSelected: (_) =>
-                              setState(() => _selectedGenreId = null),
-                        ),
-                        for (final genre in genreProvider.genres)
-                          ChoiceChip(
-                            avatar: CircleAvatar(
-                              backgroundColor: genre.color,
-                              radius: 6,
-                            ),
-                            label: Text(genre.name),
-                            selected: _selectedGenreId == genre.id,
-                            onSelected: (_) =>
-                                setState(() => _selectedGenreId = genre.id),
+                        Flexible(
+                          child: _GenreSelector(
+                            genre: genre,
+                            onTap: _chooseGenre,
                           ),
-                        ActionChip(
-                          avatar: const Icon(Icons.add, size: 16),
-                          label: const Text('新規ジャンル'),
-                          onPressed: () async {
-                            final created = await showGenreEditDialog(context);
-                            if (created != null && mounted) {
-                              setState(() => _selectedGenreId = created.id);
-                            }
-                          },
                         ),
+                        const SizedBox(width: 12),
+                        const Spacer(),
+                        if (widget.memoId != null)
+                          Text(
+                            '${formatMemoListDate(_original!.updatedAt)} 更新',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
                       ],
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: _titleController,
-                      decoration: const InputDecoration(
+                      textInputAction: TextInputAction.next,
+                      onSubmitted: (_) => _contentFocusNode.requestFocus(),
+                      decoration: InputDecoration(
                         hintText: 'タイトル',
+                        hintStyle: TextStyle(color: scheme.outline),
                         border: InputBorder.none,
+                        isDense: true,
                       ),
-                      style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        height: 1.4,
+                      ),
                     ),
-                    const Divider(),
                   ],
                 ),
               ),
@@ -839,29 +950,32 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
               // 本文の再レイアウトが毎回波及しないようにするため。
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: TextField(
                     controller: _contentController,
                     focusNode: _contentFocusNode,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       hintText: '内容を入力…',
+                      hintStyle: TextStyle(color: scheme.outline),
                       border: InputBorder.none,
                     ),
+                    style: const TextStyle(fontSize: 16, height: 1.7),
                     maxLines: null,
                     expands: true,
                     textAlignVertical: TextAlignVertical.top,
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              SafeArea(
+                top: false,
+                minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildImagesSection(context),
                     _buildAudioSection(context),
-                    _buildAddAttachmentButton(context),
+                    _buildAttachmentBar(context),
                   ],
                 ),
               ),
@@ -874,6 +988,26 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
         bottomNavigationBar: adsRemoved ? null : const BannerAdWidget(),
       ),
     );
+  }
+
+  /// ジャンルを選ぶシートを開く。以前は全ジャンルのチップを画面上部に
+  /// 並べていたが、ジャンルが増えるほど入力欄が下に押しやられるため、
+  /// 現在のジャンル1つだけを表示し、変更するときだけ一覧を出す。
+  Future<void> _chooseGenre() async {
+    FocusScope.of(context).unfocus();
+    final choice = await showModalBottomSheet<_GenreChoice>(
+      context: context,
+      builder: (_) => _GenrePickerSheet(selectedGenreId: _selectedGenreId),
+    );
+    if (choice == null || !mounted) return;
+    if (!choice.createNew) {
+      setState(() => _selectedGenreId = choice.genreId);
+      return;
+    }
+    final created = await showGenreEditDialog(context);
+    if (created != null && mounted) {
+      setState(() => _selectedGenreId = created.id);
+    }
   }
 
   Widget _buildImagesSection(BuildContext context) {
@@ -889,14 +1023,15 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     // フィードバックあり)。削除ボタン・追加タイルなど今すぐ使わない
     // 操作を隠し、サムネイルを小さくして高さを抑える。何が添付されて
     // いるか自体は本文入力中も見えたままにしておく(消すと不安になる)。
-    final compact = _contentFocusNode.hasFocus;
+    final compact = _keyboardVisible;
     final thumbSize = compact ? 44.0 : 80.0;
 
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(compact ? 6 : 12),
-        child: SizedBox(
-          height: thumbSize,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SizedBox(
+        height: thumbSize + 8,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 8),
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
@@ -1001,6 +1136,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     }
     if (_isDownloadingModel) {
       return Card(
+        margin: const EdgeInsets.only(bottom: 10),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -1018,9 +1154,10 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
 
     // 画像セクションと同様、本文入力中は再生バー・文字起こしボタンなど
     // 今すぐ使わない操作を隠し、再生/一時停止と削除だけの1行に畳む。
-    final compact = _contentFocusNode.hasFocus;
+    final compact = _keyboardVisible;
 
     return Card(
+      margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
         padding: EdgeInsets.all(compact ? 8 : 12),
         child: Column(
@@ -1082,16 +1219,254 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     );
   }
 
-  /// 「音声メモを録音」「写真・動画を追加」を1つにまとめた入口。
-  /// 本文入力中はキーボードで画面が狭くなるので隠す。
-  Widget _buildAddAttachmentButton(BuildContext context) {
-    if (_contentFocusNode.hasFocus) return const SizedBox.shrink();
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        onPressed: _addAttachment,
-        icon: const Icon(Icons.add_circle_outline),
-        label: const Text('音声・写真・動画を追加'),
+  /// キーボードが出ているか。出ている間は画面が狭いので、添付まわりを
+  /// 小さく畳む。入力欄のフォーカスではなくキーボードの有無で判定する
+  /// (Android では「戻る」でキーボードだけ閉じてもフォーカスは残るため、
+  /// フォーカスで判定すると畳んだまま戻らなくなる)。
+  bool get _keyboardVisible => MediaQuery.viewInsetsOf(context).bottom > 0;
+
+  /// 「録音」「写真・動画」を直接始められるボタンの列。声ですぐ残せる
+  /// ことがこのアプリの持ち味なので、録音は1回のタップで始められる
+  /// ようにしている。キーボードが出ている間は画面が狭くなるので隠す。
+  Widget _buildAttachmentBar(BuildContext context) {
+    if (_keyboardVisible) return const SizedBox.shrink();
+    // 録音は1メモにつき1つ。録音済み・録音中・モデルのダウンロード中は
+    // 録音ボタンを出さない。
+    final canRecord =
+        _audioPath == null && !_isRecording && !_isDownloadingModel;
+    return Row(
+      children: [
+        if (canRecord) ...[
+          Expanded(
+            child: _AttachmentButton(
+              icon: Icons.mic_none,
+              label: '録音',
+              onTap: _toggleRecording,
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: _AttachmentButton(
+            icon: Icons.add_photo_alternate_outlined,
+            label: '写真・動画',
+            onTap: _isPickingImages ? null : _pickImagesFromButton,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+enum _MemoMenuAction { share, delete }
+
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurface),
+        const SizedBox(width: 12),
+        Text(label),
+      ],
+    );
+  }
+}
+
+/// 現在のジャンルを1つだけ表示する小さなボタン。押すと選択シートが開く。
+class _GenreSelector extends StatelessWidget {
+  const _GenreSelector({required this.genre, required this.onTap});
+
+  final Genre? genre;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainer,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (genre != null)
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: genre!.color,
+                    shape: BoxShape.circle,
+                  ),
+                )
+              else
+                Icon(
+                  Icons.label_outline,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  genre?.name ?? '未分類',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.arrow_drop_down,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GenreChoice {
+  const _GenreChoice.genre(this.genreId) : createNew = false;
+  const _GenreChoice.createNew() : genreId = null, createNew = true;
+
+  /// null は「未分類」。
+  final String? genreId;
+  final bool createNew;
+}
+
+class _GenrePickerSheet extends StatelessWidget {
+  const _GenrePickerSheet({required this.selectedGenreId});
+
+  final String? selectedGenreId;
+
+  @override
+  Widget build(BuildContext context) {
+    final genreProvider = context.watch<GenreProvider>();
+    final scheme = Theme.of(context).colorScheme;
+    // 選択中のジャンルが既に削除されている場合は「未分類」扱いで表示する。
+    final effectiveSelectedId = genreProvider.byId(selectedGenreId)?.id;
+
+    Widget option({required String label, Color? color, String? genreId}) {
+      final selected = effectiveSelectedId == genreId;
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        leading: SizedBox(
+          width: 24,
+          child: Center(
+            child: color == null
+                ? Icon(Icons.label_outline, size: 20, color: scheme.outline)
+                : Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+          ),
+        ),
+        title: Text(label),
+        trailing: selected ? Icon(Icons.check, color: scheme.primary) : null,
+        onTap: () => Navigator.of(context).pop(_GenreChoice.genre(genreId)),
+      );
+    }
+
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(
+              'ジャンル',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                option(label: '未分類'),
+                for (final genre in genreProvider.genres)
+                  option(
+                    label: genre.name,
+                    color: genre.color,
+                    genreId: genre.id,
+                  ),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  leading: Icon(Icons.add, color: scheme.primary),
+                  title: Text(
+                    '新しいジャンルを作成',
+                    style: TextStyle(color: scheme.primary),
+                  ),
+                  onTap: () =>
+                      Navigator.of(context).pop(const _GenreChoice.createNew()),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AttachmentButton extends StatelessWidget {
+  const _AttachmentButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = onTap == null ? scheme.outline : scheme.onSurface;
+    return Material(
+      color: scheme.surfaceContainer,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

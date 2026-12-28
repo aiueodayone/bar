@@ -21,7 +21,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final _searchController = TextEditingController();
-  bool _searching = false;
+  final _searchFocusNode = FocusNode();
 
   // 一覧からの複数選択削除。空でなければ選択モード。
   final Set<String> _selectedIds = {};
@@ -29,8 +29,18 @@ class _HomeScreenState extends State<HomeScreen> {
   bool get _isSelecting => _selectedIds.isNotEmpty;
 
   @override
+  void initState() {
+    super.initState();
+    // この画面が作り直されても(アプリロックの解除後など)、検索語は
+    // MemoProvider 側に残っている。入力欄が空なのに一覧だけ絞り込まれた
+    // 状態にならないよう、入力欄にも戻しておく。
+    _searchController.text = context.read<MemoProvider>().searchQuery;
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -44,71 +54,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _clearSelection() => setState(_selectedIds.clear);
 
-  Future<void> _showAttachmentFilterDialog(MemoProvider memoProvider) async {
-    var audio = memoProvider.attachmentFilters.contains(
-      MemoAttachmentFilter.audio,
-    );
-    var image = memoProvider.attachmentFilters.contains(
-      MemoAttachmentFilter.image,
-    );
-    var video = memoProvider.attachmentFilters.contains(
-      MemoAttachmentFilter.video,
-    );
+  void _clearSearch() {
+    _searchController.clear();
+    context.read<MemoProvider>().setSearchQuery('');
+  }
 
-    final confirmed = await showDialog<bool>(
+  void _openFilterSheet() {
+    _searchFocusNode.unfocus();
+    showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('添付で絞り込み'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CheckboxListTile(
-                value: audio,
-                title: const Text('音声入りのメモ'),
-                onChanged: (v) => setDialogState(() => audio = v ?? false),
-              ),
-              CheckboxListTile(
-                value: image,
-                title: const Text('画像入りのメモ'),
-                onChanged: (v) => setDialogState(() => image = v ?? false),
-              ),
-              CheckboxListTile(
-                value: video,
-                title: const Text('動画入りのメモ'),
-                onChanged: (v) => setDialogState(() => video = v ?? false),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                setDialogState(() {
-                  audio = false;
-                  image = false;
-                  video = false;
-                });
-              },
-              child: const Text('クリア'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('キャンセル'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('適用'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const _FilterSheet(),
     );
-    if (confirmed != true) return;
-    memoProvider.setAttachmentFilters({
-      if (audio) MemoAttachmentFilter.audio,
-      if (image) MemoAttachmentFilter.image,
-      if (video) MemoAttachmentFilter.video,
-    });
   }
 
   Future<void> _deleteSelected() async {
@@ -117,7 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('$count件のメモを削除しますか?'),
-        content: const Text('削除済みボックスに移動します。5日以内なら設定画面から復元できます。'),
+        content: const Text('「削除済み」に移動します。5日以内なら設定から元に戻せます。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -137,192 +93,498 @@ class _HomeScreenState extends State<HomeScreen> {
     await context.read<MemoProvider>().moveToTrash(ids);
   }
 
+  void _openMemo(String? memoId) {
+    _searchFocusNode.unfocus();
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => MemoEditScreen(memoId: memoId)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final memoProvider = context.watch<MemoProvider>();
     final genreProvider = context.watch<GenreProvider>();
     final adsRemoved = context.watch<AppSettingsProvider>().adsRemoved;
+    final scheme = Theme.of(context).colorScheme;
+    final hasSearchText = memoProvider.searchQuery.trim().isNotEmpty;
 
-    return Scaffold(
-      appBar: _isSelecting
-          ? AppBar(
-              leading: IconButton(
-                icon: const Icon(Icons.close),
-                onPressed: _clearSelection,
-              ),
-              title: Text('${_selectedIds.length}件選択中'),
-              actions: [
-                IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  tooltip: '削除',
-                  onPressed: _deleteSelected,
+    return PopScope<Object?>(
+      // 選択中や検索中に「戻る」でいきなりアプリが閉じないよう、
+      // まず選択・検索を解除する。
+      canPop: !_isSelecting && !hasSearchText,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (_isSelecting) {
+          _clearSelection();
+        } else {
+          _clearSearch();
+        }
+      },
+      child: Scaffold(
+        appBar: _isSelecting
+            ? AppBar(
+                leading: IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: '選択を解除',
+                  onPressed: _clearSelection,
                 ),
-              ],
-            )
-          : AppBar(
-              title: _searching
-                  ? TextField(
-                      controller: _searchController,
-                      autofocus: true,
-                      decoration: const InputDecoration(
-                        hintText: 'メモを検索',
-                        border: InputBorder.none,
-                      ),
-                      onChanged: memoProvider.setSearchQuery,
-                    )
-                  : const Text('手もとメモ'),
-              actions: [
-                IconButton(
-                  icon: Icon(_searching ? Icons.close : Icons.search),
-                  onPressed: () {
-                    setState(() {
-                      _searching = !_searching;
-                      if (!_searching) {
-                        _searchController.clear();
-                        memoProvider.setSearchQuery('');
-                      }
-                    });
-                  },
-                ),
-                IconButton(
-                  icon: Icon(
-                    memoProvider.favoritesOnly ? Icons.star : Icons.star_border,
-                    color: memoProvider.favoritesOnly ? Colors.amber : null,
+                title: Text('${_selectedIds.length}件選択中'),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: '削除',
+                    onPressed: _deleteSelected,
                   ),
-                  tooltip: memoProvider.favoritesOnly
-                      ? 'すべてのメモを表示'
-                      : 'お気に入りのみ表示',
-                  onPressed: () => memoProvider.setFavoritesOnly(
-                    !memoProvider.favoritesOnly,
-                  ),
+                  const SizedBox(width: 4),
+                ],
+              )
+            : AppBar(
+                titleSpacing: 20,
+                title: const Text(
+                  '手もとメモ',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
                 ),
-                IconButton(
-                  icon: Icon(
-                    memoProvider.attachmentFilters.isEmpty
-                        ? Icons.filter_list
-                        : Icons.filter_list_alt,
-                    color: memoProvider.attachmentFilters.isEmpty
-                        ? null
-                        : Theme.of(context).colorScheme.primary,
-                  ),
-                  tooltip: '添付で絞り込み',
-                  onPressed: () => _showAttachmentFilterDialog(memoProvider),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.settings_outlined),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                  ),
-                ),
-              ],
-            ),
-      body: Column(
-        children: [
-          const SizedBox(height: 8),
-          GenreFilterBar(
-            genres: genreProvider.genres,
-            selectedGenreId: memoProvider.genreFilter,
-            onSelected: memoProvider.setGenreFilter,
-            onManageGenres: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const GenreManagementScreen()),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: memoProvider.isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : memoProvider.memos.isEmpty
-                ? _EmptyState(
-                    favoritesOnly: memoProvider.favoritesOnly,
-                    attachmentFilterActive:
-                        memoProvider.attachmentFilters.isNotEmpty,
-                  )
-                : ListView.separated(
-                    itemCount: memoProvider.memos.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final memo = memoProvider.memos[index];
-                      return MemoListItem(
-                        memo: memo,
-                        genre: genreProvider.byId(memo.genreId),
-                        selectionMode: _isSelecting,
-                        selected: _selectedIds.contains(memo.id),
-                        onToggleFavorite: () =>
-                            memoProvider.toggleFavorite(memo),
-                        onTap: () {
-                          if (_isSelecting) {
-                            _toggleSelection(memo.id);
-                            return;
-                          }
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => MemoEditScreen(memoId: memo.id),
-                            ),
-                          );
-                        },
-                        onLongPress: () => _toggleSelection(memo.id),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.settings_outlined),
+                    tooltip: '設定',
+                    onPressed: () {
+                      _searchFocusNode.unfocus();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const SettingsScreen(),
+                        ),
                       );
                     },
                   ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: _SearchField(
+                controller: _searchController,
+                focusNode: _searchFocusNode,
+                onChanged: memoProvider.setSearchQuery,
+                onClear: _clearSearch,
+                filterActive: memoProvider.hasActiveFilters,
+                onOpenFilters: _openFilterSheet,
+              ),
+            ),
+            GenreFilterBar(
+              genres: genreProvider.genres,
+              selectedGenreId: memoProvider.genreFilter,
+              onSelected: memoProvider.setGenreFilter,
+              onManageGenres: () {
+                _searchFocusNode.unfocus();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const GenreManagementScreen(),
+                  ),
+                );
+              },
+            ),
+            if (memoProvider.hasActiveFilters)
+              _ActiveFilters(provider: memoProvider),
+            const SizedBox(height: 8),
+            Expanded(
+              child: memoProvider.isInitialLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : memoProvider.memos.isEmpty
+                  ? _EmptyState(
+                      searchQuery: memoProvider.searchQuery.trim(),
+                      filtersActive: memoProvider.hasActiveFilters,
+                      genreSelected: memoProvider.genreFilter != null,
+                      onClearFilters: memoProvider.clearFilters,
+                    )
+                  : ListView.separated(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      // 最後の行が「+」ボタンの下に隠れないようにする。
+                      padding: const EdgeInsets.only(bottom: 88),
+                      itemCount: memoProvider.memos.length,
+                      separatorBuilder: (_, _) => Divider(
+                        height: 1,
+                        indent: 70,
+                        endIndent: 16,
+                        color: scheme.outlineVariant.withValues(alpha: 0.7),
+                      ),
+                      itemBuilder: (context, index) {
+                        final memo = memoProvider.memos[index];
+                        return MemoListItem(
+                          memo: memo,
+                          genre: genreProvider.byId(memo.genreId),
+                          searchQuery: memoProvider.searchQuery,
+                          selectionMode: _isSelecting,
+                          selected: _selectedIds.contains(memo.id),
+                          onToggleFavorite: () =>
+                              memoProvider.toggleFavorite(memo),
+                          onTap: () {
+                            if (_isSelecting) {
+                              _toggleSelection(memo.id);
+                              return;
+                            }
+                            _openMemo(memo.id);
+                          },
+                          onLongPress: () => _toggleSelection(memo.id),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+        // バナー広告は body の Column に含めず bottomNavigationBar に置く。
+        // こうすると Scaffold が FloatingActionButton をその上に自動で
+        // 余白を取って配置してくれるので、「+」ボタンが広告と重なる問題が
+        // 起きない(body 内に広告を置くと、FAB は body の座標系ではなく
+        // Scaffold 全体を基準に浮くため、広告と重なってしまう)。
+        bottomNavigationBar: adsRemoved ? null : const BannerAdWidget(),
+        floatingActionButton: _isSelecting
+            ? null
+            : FloatingActionButton(
+                tooltip: '新しいメモ',
+                onPressed: () => _openMemo(null),
+                child: const Icon(Icons.add),
+              ),
+      ),
+    );
+  }
+}
+
+/// 常に見えている検索欄。右端に絞り込み(お気に入り・添付)の入口を置く。
+class _SearchField extends StatelessWidget {
+  const _SearchField({
+    required this.controller,
+    required this.focusNode,
+    required this.onChanged,
+    required this.onClear,
+    required this.filterActive,
+    required this.onOpenFilters,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  final bool filterActive;
+  final VoidCallback onOpenFilters;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      height: 46,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: 12),
+          Icon(Icons.search, size: 21, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              focusNode: focusNode,
+              onChanged: onChanged,
+              textInputAction: TextInputAction.search,
+              style: const TextStyle(fontSize: 15.5),
+              decoration: InputDecoration(
+                hintText: 'メモを検索',
+                hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+                border: InputBorder.none,
+                isCollapsed: true,
+              ),
+            ),
           ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              if (value.text.isEmpty) return const SizedBox.shrink();
+              return IconButton(
+                icon: const Icon(Icons.close, size: 20),
+                tooltip: '検索をクリア',
+                visualDensity: VisualDensity.compact,
+                onPressed: onClear,
+              );
+            },
+          ),
+          IconButton(
+            icon: Badge(
+              isLabelVisible: filterActive,
+              smallSize: 8,
+              backgroundColor: scheme.primary,
+              child: Icon(
+                Icons.tune,
+                size: 21,
+                color: filterActive ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+            ),
+            tooltip: '絞り込み',
+            onPressed: onOpenFilters,
+          ),
+          const SizedBox(width: 2),
         ],
       ),
-      // バナー広告は body の Column に含めず bottomNavigationBar に置く。
-      // こうすると Scaffold が FloatingActionButton をその上に自動で
-      // 余白を取って配置してくれるので、「+」ボタンが広告と重なる問題が
-      // 起きない(body 内に広告を置くと、FAB は body の座標系ではなく
-      // Scaffold 全体を基準に浮くため、広告と重なってしまう)。
-      bottomNavigationBar: adsRemoved ? null : const BannerAdWidget(),
-      floatingActionButton: _isSelecting
-          ? null
-          : FloatingActionButton(
-              onPressed: () => Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (_) => const MemoEditScreen())),
-              child: const Icon(Icons.add),
+    );
+  }
+}
+
+/// いま効いている絞り込みを、検索欄の下に小さく並べる。
+/// 一覧が短い理由が一目で分かり、その場で1つずつ外せる。
+class _ActiveFilters extends StatelessWidget {
+  const _ActiveFilters({required this.provider});
+
+  final MemoProvider provider;
+
+  @override
+  Widget build(BuildContext context) {
+    final filters = provider.attachmentFilters;
+    void removeAttachment(MemoAttachmentFilter filter) {
+      provider.setAttachmentFilters({...filters}..remove(filter));
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            if (provider.favoritesOnly)
+              _ActiveFilterTag(
+                label: 'お気に入り',
+                onRemove: () => provider.setFavoritesOnly(false),
+              ),
+            for (final filter in MemoAttachmentFilter.values)
+              if (filters.contains(filter))
+                _ActiveFilterTag(
+                  label: '${_attachmentFilterLabel(filter)}あり',
+                  onRemove: () => removeAttachment(filter),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ActiveFilterTag extends StatelessWidget {
+  const _ActiveFilterTag({required this.label, required this.onRemove});
+
+  final String label;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.secondaryContainer,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onRemove,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 5, 8, 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.close, size: 15, color: scheme.onSecondaryContainer),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _attachmentFilterLabel(MemoAttachmentFilter filter) {
+  return switch (filter) {
+    MemoAttachmentFilter.audio => '音声',
+    MemoAttachmentFilter.image => '写真',
+    MemoAttachmentFilter.video => '動画',
+  };
+}
+
+IconData _attachmentFilterIcon(MemoAttachmentFilter filter) {
+  return switch (filter) {
+    MemoAttachmentFilter.audio => Icons.mic_none,
+    MemoAttachmentFilter.image => Icons.image_outlined,
+    MemoAttachmentFilter.video => Icons.videocam_outlined,
+  };
+}
+
+/// お気に入り・添付の種類による絞り込みをまとめたシート。
+/// 切り替えるとすぐ後ろの一覧に反映される。
+class _FilterSheet extends StatelessWidget {
+  const _FilterSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<MemoProvider>();
+    final scheme = Theme.of(context).colorScheme;
+    final filters = provider.attachmentFilters;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '絞り込み',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                TextButton(
+                  onPressed: provider.hasActiveFilters
+                      ? provider.clearFilters
+                      : null,
+                  child: const Text('リセット'),
+                ),
+              ],
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('お気に入りだけ表示'),
+              value: provider.favoritesOnly,
+              onChanged: provider.setFavoritesOnly,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '添付のあるメモだけ表示',
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final filter in MemoAttachmentFilter.values)
+                  FilterChip(
+                    avatar: Icon(
+                      _attachmentFilterIcon(filter),
+                      size: 18,
+                      color: filters.contains(filter)
+                          ? scheme.onSecondaryContainer
+                          : scheme.onSurfaceVariant,
+                    ),
+                    label: Text(_attachmentFilterLabel(filter)),
+                    selected: filters.contains(filter),
+                    onSelected: (selected) {
+                      final next = {...filters};
+                      if (selected) {
+                        next.add(filter);
+                      } else {
+                        next.remove(filter);
+                      }
+                      provider.setAttachmentFilters(next);
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '複数選ぶと、どれか1つでも付いているメモを表示します。',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
 class _EmptyState extends StatelessWidget {
   const _EmptyState({
-    required this.favoritesOnly,
-    this.attachmentFilterActive = false,
+    required this.searchQuery,
+    required this.filtersActive,
+    required this.genreSelected,
+    required this.onClearFilters,
   });
 
-  final bool favoritesOnly;
-  final bool attachmentFilterActive;
+  final String searchQuery;
+  final bool filtersActive;
+  final bool genreSelected;
+  final VoidCallback onClearFilters;
 
   @override
   Widget build(BuildContext context) {
-    final message = attachmentFilterActive
-        ? '絞り込み条件に一致するメモがありません\nAppBar の絞り込みアイコンから条件を変更できます'
-        : favoritesOnly
-        ? 'お気に入りのメモがありません\n一覧の星マークをタップすると登録できます'
-        : 'メモがありません\n右下の + からテキストや音声メモを作成できます';
+    final scheme = Theme.of(context).colorScheme;
+
+    final IconData icon;
+    final String title;
+    final String? detail;
+    if (searchQuery.isNotEmpty) {
+      icon = Icons.search_off;
+      title = '「$searchQuery」に一致するメモがありません';
+      detail = 'ひらがな・カタカナの違いは区別せずに検索しています。';
+    } else if (filtersActive) {
+      icon = Icons.filter_alt_off_outlined;
+      title = '条件に合うメモがありません';
+      detail = null;
+    } else if (genreSelected) {
+      icon = Icons.notes;
+      title = 'このジャンルにはメモがありません';
+      detail = '右下の + から、このジャンルのメモを作成できます。';
+    } else {
+      icon = Icons.edit_note;
+      title = 'まだメモがありません';
+      detail = '右下の + から、文字や音声でメモを残せます。';
+    }
 
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(32, 24, 32, 96),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              attachmentFilterActive
-                  ? Icons.filter_list_off
-                  : favoritesOnly
-                  ? Icons.star_border
-                  : Icons.notes,
-              size: 64,
-              color: Colors.grey.shade400,
-            ),
-            const SizedBox(height: 12),
+            Icon(icon, size: 56, color: scheme.outline),
+            const SizedBox(height: 16),
             Text(
-              message,
+              title,
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey.shade600),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
             ),
+            if (detail != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                detail,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (filtersActive && searchQuery.isEmpty) ...[
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: onClearFilters,
+                child: const Text('絞り込みを解除'),
+              ),
+            ],
           ],
         ),
       ),

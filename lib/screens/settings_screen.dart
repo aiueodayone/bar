@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import '../data/genre_repository.dart';
 import '../data/memo_repository.dart';
-import '../models/app_theme.dart';
 import '../providers/app_lock_provider.dart';
 import '../providers/app_settings_provider.dart';
 import '../providers/genre_provider.dart';
@@ -14,6 +13,7 @@ import '../services/backup_service.dart';
 import '../services/export_service.dart';
 import '../widgets/app_lock_setup_dialog.dart';
 import '../widgets/simple_password_prompt_dialog.dart';
+import 'genre_management_screen.dart';
 import 'privacy_info_screen.dart';
 import 'theme_selection_screen.dart';
 import 'trash_screen.dart';
@@ -67,7 +67,10 @@ class SettingsScreen extends StatelessWidget {
   Future<void> _createBackup(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context, rootNavigator: true);
-    _showBlockingProgressDialog(context, 'バックアップを作成しています…');
+    _showBlockingProgressDialog(
+      context,
+      'バックアップを作成しています…\n写真や動画が多いと数分かかることがあります',
+    );
     try {
       final (bytes, fileName) = await BackupService().createBackupBytes();
       navigator.pop();
@@ -141,7 +144,10 @@ class SettingsScreen extends StatelessWidget {
     final memoProvider = context.read<MemoProvider>();
     final genreProvider = context.read<GenreProvider>();
 
-    _showBlockingProgressDialog(context, 'バックアップから復元しています…');
+    _showBlockingProgressDialog(
+      context,
+      'バックアップから復元しています…\n写真や動画が多いと数分かかることがあります',
+    );
     try {
       final bytes = await picked.readAsBytes();
       final (memoCount, genreCount) = await BackupService().restoreFromBackup(
@@ -254,86 +260,70 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettingsProvider>();
     final appLock = context.watch<AppLockProvider>();
+    final scheme = Theme.of(context).colorScheme;
+    final chevron = Icon(Icons.chevron_right, color: scheme.outline);
+
+    void open(Widget screen) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('設定')),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
+          const _SectionHeader('表示'),
           ListTile(
-            leading: Icon(
-              Icons.palette_outlined,
-              color: settings.currentTheme.seedColor,
-            ),
-            title: const Text('テーマ(着せ替え)'),
-            subtitle: Text(
-              kAppThemes.any((t) => t.isPremium) && !settings.themesUnlocked
-                  ? '無料テーマ + 買い切りで追加テーマを解放'
-                  : '${settings.currentTheme.name} を使用中',
-            ),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const ThemeSelectionScreen()),
-            ),
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('テーマ'),
+            subtitle: Text(settings.currentTheme.name),
+            trailing: chevron,
+            onTap: () => open(const ThemeSelectionScreen()),
           ),
           SwitchListTile(
-            secondary: Icon(
-              settings.darkModeEnabled
-                  ? Icons.dark_mode_outlined
-                  : Icons.light_mode_outlined,
-            ),
+            secondary: const Icon(Icons.dark_mode_outlined),
             title: const Text('ダークモード'),
-            subtitle: Text(settings.darkModeEnabled ? '黒背景で表示中' : '白背景で表示中'),
             value: settings.darkModeEnabled,
             onChanged: settings.setDarkModeEnabled,
           ),
+          const _SectionHeader('メモの整理'),
           ListTile(
-            leading: const Icon(Icons.ios_share),
-            title: const Text('全メモをエクスポート'),
-            subtitle: const Text('ジャンルごとにまとめたテキストファイルを書き出して共有します'),
-            onTap: () => _exportAllMemos(context),
+            leading: const Icon(Icons.label_outline),
+            title: const Text('ジャンルの管理'),
+            trailing: chevron,
+            onTap: () => open(const GenreManagementScreen()),
           ),
           ListTile(
-            leading: const Icon(Icons.privacy_tip_outlined),
-            title: const Text('データの取り扱いについて'),
-            subtitle: const Text('録音データや文字起こしが外部に送信されるかどうか'),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PrivacyInfoScreen()),
-            ),
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('削除済みのメモ'),
+            subtitle: const Text('削除から5日間は元に戻せます'),
+            trailing: chevron,
+            onTap: () => open(const TrashScreen()),
           ),
-          const Divider(),
+          const _SectionHeader('バックアップ'),
           ListTile(
             leading: const Icon(Icons.backup_outlined),
             title: const Text('バックアップを作成'),
-            subtitle: const Text(
-              'メモ・ジャンル・録音・写真・動画をまとめて保存先を選んで保存します'
-              '(写真・動画が多いと数十秒〜数分かかることがあります)',
-            ),
+            subtitle: const Text('メモ・録音・写真・動画を1つのファイルに保存'),
             onTap: () => _createBackup(context),
           ),
           ListTile(
             leading: const Icon(Icons.settings_backup_restore),
             title: const Text('バックアップから復元'),
-            subtitle: const Text(
-              '保存しておいたバックアップファイルからメモを復元します'
-              '(写真・動画が多いと数十秒〜数分かかることがあります)',
-            ),
+            subtitle: const Text('保存したファイルからメモを戻す'),
             onTap: () => _restoreBackup(context),
           ),
           ListTile(
-            leading: const Icon(Icons.delete_outline),
-            title: const Text('削除済み'),
-            subtitle: const Text('削除したメモは5日間ここに残り、復元できます'),
-            onTap: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const TrashScreen())),
+            leading: const Icon(Icons.ios_share),
+            title: const Text('全メモをテキストで書き出す'),
+            subtitle: const Text('ジャンルごとにまとめて共有'),
+            onTap: () => _exportAllMemos(context),
           ),
-          const Divider(),
+          const _SectionHeader('セキュリティ'),
           SwitchListTile(
             secondary: const Icon(Icons.lock_outline),
             title: const Text('アプリロック'),
-            subtitle: Text(
-              appLock.isEnabled
-                  ? '起動時・復帰時にパスワードを求めます'
-                  : 'パスワードを設定して、起動時のセキュリティを強化します',
-            ),
+            subtitle: const Text('起動時にパスワードを求める'),
             value: appLock.isEnabled,
             onChanged: (value) =>
                 value ? _enableAppLock(context) : _disableAppLock(context),
@@ -341,26 +331,27 @@ class SettingsScreen extends StatelessWidget {
           if (appLock.isEnabled)
             ListTile(
               leading: const Icon(Icons.password),
-              title: const Text('アプリロックのパスワードを変更'),
+              title: const Text('パスワードを変更'),
+              trailing: chevron,
               onTap: () => _changeAppLockPassword(context),
             ),
-          const Divider(),
+          const _SectionHeader('広告'),
           if (settings.adsRemoved)
             const ListTile(
-              leading: Icon(Icons.check_circle, color: Colors.green),
-              title: Text('広告は削除されています'),
+              leading: Icon(Icons.check_circle_outline),
+              title: Text('広告は表示されません'),
               subtitle: Text('ご購入ありがとうございます'),
             )
           else ...[
             ListTile(
               leading: const Icon(Icons.block),
-              title: const Text('広告を完全に削除(買い切り)'),
+              title: const Text('広告を非表示にする'),
               subtitle: Text(
                 settings.canPurchase
-                    ? '一度の購入で今後ずっと広告が表示されなくなります (${settings.removeAdsPrice ?? ''})'
-                    : 'ストア接続を確認できませんでした',
+                    ? '買い切り ${settings.removeAdsPrice ?? ''}'
+                    : 'ストアに接続できませんでした',
               ),
-              trailing: FilledButton(
+              trailing: FilledButton.tonal(
                 onPressed: settings.canPurchase
                     ? () => settings.buyRemoveAds()
                     : null,
@@ -382,14 +373,21 @@ class SettingsScreen extends StatelessWidget {
                 return ListTile(
                   leading: const Icon(Icons.tune),
                   title: const Text('広告のプライバシー設定'),
-                  subtitle: const Text('広告表示に関する同意内容を確認・変更します'),
+                  subtitle: const Text('広告表示に関する同意内容を確認・変更'),
                   onTap: () =>
                       AdConsentService.instance.showPrivacyOptionsForm(),
                 );
               },
             ),
           ],
-          const Divider(),
+          const _SectionHeader('このアプリについて'),
+          ListTile(
+            leading: const Icon(Icons.privacy_tip_outlined),
+            title: const Text('データの取り扱い'),
+            subtitle: const Text('録音やメモは端末の外に送信されません'),
+            trailing: chevron,
+            onTap: () => open(const PrivacyInfoScreen()),
+          ),
           const AboutListTile(
             icon: Icon(Icons.info_outline),
             applicationName: '手もとメモ',
@@ -408,8 +406,31 @@ class SettingsScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 12),
               ),
             ],
+            child: Text('バージョン情報・ライセンス'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 設定項目のまとまりごとの小見出し。
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 26, 20, 6),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: Theme.of(context).colorScheme.primary,
+        ),
       ),
     );
   }

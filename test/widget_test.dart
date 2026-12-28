@@ -35,105 +35,117 @@ void main() {
     expect(find.text('生活'), findsOneWidget);
   });
 
-  testWidgets('MemoListItem: a memo with no attachments shows no type icons', (
-    tester,
-  ) async {
-    final now = DateTime(2026, 1, 1, 9, 30);
-    final memo = Memo(
-      id: 'm-plain',
-      title: 'プレーン',
-      content: '',
-      createdAt: now,
-      updatedAt: now,
-    );
-
-    await tester.pumpWidget(
+  Future<void> pumpItem(WidgetTester tester, Memo memo, {String query = ''}) {
+    return tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: MemoListItem(
             memo: memo,
             genre: null,
+            searchQuery: query,
             onTap: () {},
             onLongPress: () {},
           ),
         ),
       ),
     );
+  }
 
-    expect(find.byIcon(Icons.mic), findsNothing);
-    expect(find.byIcon(Icons.photo_outlined), findsNothing);
+  final now = DateTime(2026, 1, 1, 9, 30);
+
+  testWidgets('MemoListItem: a text-only memo shows the notes icon and no '
+      'attachment icons', (tester) async {
+    await pumpItem(
+      tester,
+      Memo(id: 'm', title: 'プレーン', content: '', createdAt: now, updatedAt: now),
+    );
+
+    expect(find.byIcon(Icons.notes), findsOneWidget);
+    expect(find.byIcon(Icons.mic_none), findsNothing);
+    expect(find.byIcon(Icons.image_outlined), findsNothing);
     expect(find.byIcon(Icons.videocam_outlined), findsNothing);
   });
 
-  testWidgets(
-    'MemoListItem: a memo with audio+photo+video shows all three icons',
-    (tester) async {
-      final now = DateTime(2026, 1, 1, 9, 30);
-      final memo = Memo(
-        id: 'm-all',
-        title: '音声+写真+動画',
+  testWidgets('MemoListItem: with one attachment type, only the leading icon '
+      'shows it (no duplicate in the meta line)', (tester) async {
+    await pumpItem(
+      tester,
+      Memo(
+        id: 'm',
+        title: '写真のみ',
+        content: '',
+        createdAt: now,
+        updatedAt: now,
+        hasImage: true,
+      ),
+    );
+
+    expect(find.byIcon(Icons.image_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.notes), findsNothing);
+  });
+
+  testWidgets('MemoListItem: with audio+photo+video, the leading icon shows '
+      'the top-priority type and the meta line lists all three', (
+    tester,
+  ) async {
+    await pumpItem(
+      tester,
+      Memo(
+        id: 'm',
+        title: '全部入り',
         content: '',
         audioPath: '/tmp/audio.m4a',
         createdAt: now,
         updatedAt: now,
         hasImage: true,
         hasVideo: true,
-      );
+      ),
+    );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: MemoListItem(
-              memo: memo,
-              genre: null,
-              onTap: () {},
-              onLongPress: () {},
-            ),
-          ),
-        ),
-      );
+    // 動画は左端のアイコン(最優先)と内訳の両方に出るので2つ。
+    expect(find.byIcon(Icons.videocam_outlined), findsNWidgets(2));
+    expect(find.byIcon(Icons.image_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.mic_none), findsOneWidget);
+  });
 
-      // leading の丸アイコンは音声・写真・動画が全部揃っているときは
-      // 優先順位(動画 > 写真 > 音声)により videocam になり、trailing の
-      // 添付種別アイコン行には mic/photo_outlined/videocam_outlined が
-      // それぞれ1つずつ出る。
-      expect(find.byIcon(Icons.mic), findsOneWidget);
-      expect(find.byIcon(Icons.photo_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.videocam_outlined), findsOneWidget);
-      // leading の丸アイコン本体(動画が最優先)。
-      expect(find.byIcon(Icons.videocam), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'MemoListItem: leading icon reflects attachment type when there is no '
-    'audio (photo-only memo shows a photo icon, not the plain notes icon)',
-    (tester) async {
-      final now = DateTime(2026, 1, 1, 9, 30);
-      final memo = Memo(
-        id: 'm-photo-only',
-        title: '写真のみ',
-        content: '',
+  testWidgets('MemoListItem: when the search term matches deep inside the '
+      'content, the preview is cut around the match instead of the start', (
+    tester,
+  ) async {
+    await pumpItem(
+      tester,
+      Memo(
+        id: 'm',
+        title: '旅行の計画',
+        content: '最初は関係のない話が長く続きます。そのあとで持ち物にパスポートを忘れないことと書いてあります。',
         createdAt: now,
         updatedAt: now,
-        hasImage: true,
-      );
+      ),
+      query: 'ぱすぽーと',
+    );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: MemoListItem(
-              memo: memo,
-              genre: null,
-              onTap: () {},
-              onLongPress: () {},
-            ),
-          ),
-        ),
-      );
+    final preview = tester
+        .widgetList<RichText>(find.byType(RichText))
+        .map((w) => w.text.toPlainText())
+        .firstWhere((text) => text.contains('パスポート'));
+    expect(preview, startsWith('…'));
+    expect(preview.indexOf('パスポート'), lessThan(12));
+  });
 
-      expect(find.byIcon(Icons.photo), findsOneWidget);
-      expect(find.byIcon(Icons.notes), findsNothing);
-    },
-  );
+  testWidgets('MemoListItem: a search term next to an emoji does not break '
+      'the preview text', (tester) async {
+    await pumpItem(
+      tester,
+      Memo(
+        id: 'm',
+        title: '絵文字',
+        content: '😀😀😀😀😀😀😀😀😀😀😀😀めも',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      query: 'メモ',
+    );
+
+    expect(tester.takeException(), isNull);
+  });
 }

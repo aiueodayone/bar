@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/memo.dart';
@@ -25,7 +24,7 @@ class _TrashScreenState extends State<TrashScreen> {
     await context.read<MemoProvider>().restoreFromTrash(memo.id);
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('メモを復元しました')));
+        .showSnackBar(const SnackBar(content: Text('メモを元に戻しました')));
   }
 
   Future<void> _permanentlyDelete(Memo memo) async {
@@ -66,52 +65,74 @@ class _TrashScreenState extends State<TrashScreen> {
   @override
   Widget build(BuildContext context) {
     final trashed = context.watch<MemoProvider>().trashedMemos;
-    final dateFormat = DateFormat('yyyy/MM/dd HH:mm');
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('削除済み')),
+      appBar: AppBar(title: const Text('削除済みのメモ')),
       body: trashed.isEmpty
           ? Center(
               child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  '削除済みボックスは空です',
-                  style: TextStyle(color: Colors.grey.shade600),
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.delete_outline, size: 56, color: scheme.outline),
+                    const SizedBox(height: 16),
+                    const Text(
+                      '削除済みのメモはありません',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '削除したメモは5日間ここに残り、元に戻せます。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )
           : ListView.separated(
               itemCount: trashed.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, indent: 20, endIndent: 16),
               itemBuilder: (context, index) {
                 final memo = trashed[index];
-                final preview = memo.content.replaceAll('\n', ' ');
+                final preview = memo.content
+                    .replaceAll(RegExp(r'\s+'), ' ')
+                    .trim();
                 final displayTitle = memo.title.isNotEmpty
                     ? memo.title
                     : (preview.isNotEmpty ? preview : '(無題のメモ)');
                 return ListTile(
+                  contentPadding: const EdgeInsets.only(left: 20, right: 4),
                   title: Text(
                     displayTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  subtitle: Text(
-                    '${_expiryText(memo)}\n'
-                    '削除日時: ${dateFormat.format(memo.deletedAt!)}',
-                  ),
-                  isThreeLine: true,
+                  subtitle: Text(_expiryText(memo)),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton(
-                        icon: const Icon(Icons.restore_from_trash_outlined),
-                        tooltip: '復元',
+                      TextButton(
                         onPressed: () => _restore(memo),
+                        child: const Text('元に戻す'),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_forever_outlined),
-                        tooltip: '完全に削除',
-                        onPressed: () => _permanentlyDelete(memo),
+                      PopupMenuButton<void>(
+                        tooltip: 'その他',
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            onTap: () => _permanentlyDelete(memo),
+                            child: const Text('完全に削除'),
+                          ),
+                        ],
                       ),
                     ],
                   ),

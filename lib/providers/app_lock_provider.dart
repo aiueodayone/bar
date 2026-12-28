@@ -18,10 +18,20 @@ class AppLockProvider extends ChangeNotifier {
   /// ロック画面を表示すべきかどうか。
   bool get isLocked => _isEnabled && !_isUnlocked;
 
+  /// 設定の読み込みが済んだかどうか。済むまではロックが必要か分からない
+  /// ので、その間はアプリの中身を表示しない(起動直後に一瞬メモ一覧が
+  /// 見えてしまうのを防ぐ)。
+  bool _isInitialized = false;
+  bool get isInitialized => _isInitialized;
+
   Future<void> init() async {
-    _isEnabled = await _service.isEnabled();
-    _isUnlocked = !_isEnabled;
-    notifyListeners();
+    try {
+      _isEnabled = await _service.isEnabled();
+      _isUnlocked = !_isEnabled;
+    } finally {
+      _isInitialized = true;
+      notifyListeners();
+    }
   }
 
   /// アプリロックを有効にする(初回設定)。この場では既にアプリの中に

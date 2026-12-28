@@ -11,6 +11,11 @@ dependencies:
   flutter:
     sdk: flutter
 
+  # コピー/貼り付けメニューや「戻る」などの部品標準の文言を日本語にする。
+  # これが無いと、日本語のアプリなのにそこだけ英語(Paste, Select all…)で出る。
+  flutter_localizations:
+    sdk: flutter
+
   cupertino_icons: ^1.0.8
 
   # State management
