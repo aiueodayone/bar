@@ -31,8 +31,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // この画面が作り直されても(アプリロックの解除後など)、検索語は
-    // MemoProvider 側に残っている。入力欄が空なのに一覧だけ絞り込まれた
+    // この画面が作り直されても、検索語は MemoProvider 側に残っている。入力欄が空なのに一覧だけ絞り込まれた
     // 状態にならないよう、入力欄にも戻しておく。
     _searchController.text = context.read<MemoProvider>().searchQuery;
   }

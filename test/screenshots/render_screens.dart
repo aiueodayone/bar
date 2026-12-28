@@ -15,7 +15,6 @@ import 'package:memo_app/data/genre_repository.dart';
 import 'package:memo_app/data/memo_repository.dart';
 import 'package:memo_app/models/genre.dart';
 import 'package:memo_app/models/memo.dart';
-import 'package:memo_app/providers/app_lock_provider.dart';
 import 'package:memo_app/providers/app_settings_provider.dart';
 import 'package:memo_app/providers/genre_provider.dart';
 import 'package:memo_app/providers/memo_provider.dart';
@@ -25,11 +24,9 @@ import 'package:memo_app/screens/settings_screen.dart';
 import 'package:memo_app/services/purchase_service.dart';
 import 'package:memo_app/theme/app_theme_data.dart';
 import 'package:memo_app/utils/kana.dart';
-import 'package:memo_app/screens/app_lock_screen.dart';
 import 'package:memo_app/screens/genre_management_screen.dart';
 import 'package:memo_app/screens/onboarding_screen.dart';
 import 'package:memo_app/screens/privacy_info_screen.dart';
-import 'package:memo_app/screens/theme_selection_screen.dart';
 import 'package:memo_app/screens/trash_screen.dart';
 import 'package:memo_app/widgets/memo_list_item.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -255,7 +252,6 @@ void main() {
                 AppSettingsProvider(purchaseService: _FakePurchaseService())
                   ..init(),
           ),
-          ChangeNotifierProvider(create: (_) => AppLockProvider()..init()),
         ],
         child: Builder(
           builder: (context) {
@@ -268,14 +264,8 @@ void main() {
               themeMode: settings.darkModeEnabled
                   ? ThemeMode.dark
                   : ThemeMode.light,
-              theme: buildAppTheme(
-                settings.currentTheme.seedColor,
-                Brightness.light,
-              ),
-              darkTheme: buildAppTheme(
-                settings.currentTheme.seedColor,
-                Brightness.dark,
-              ),
+              theme: buildAppTheme(Brightness.light),
+              darkTheme: buildAppTheme(Brightness.dark),
               home: screen,
             );
           },
@@ -377,12 +367,8 @@ void main() {
     await shot('trash');
     await pumpScreen(tester, const GenreManagementScreen());
     await shot('genres');
-    await pumpScreen(tester, const ThemeSelectionScreen());
-    await shot('themes');
     await pumpScreen(tester, const PrivacyInfoScreen());
     await shot('privacy');
-    await pumpScreen(tester, const AppLockScreen());
-    await shot('lock');
     await pumpScreen(tester, const OnboardingScreen());
     await shot('onboarding');
   });

@@ -2,20 +2,23 @@ import 'package:flutter/material.dart';
 
 const String _kFontFamily = 'NotoSansJP';
 
+/// アクセント(主ボタン・選択中の状態)の元になる色。
+const Color _kAccentSeed = Colors.teal;
+
 /// アプリ全体の見た目(配色・文字・部品の形)をまとめて決める。
 ///
-/// 方針: 画面の面(背景・カード・区切り)は無彩色にして、色はテーマ色の
+/// 方針: 画面の面(背景・カード・区切り)は無彩色にして、色は1色の
 /// アクセント(主ボタン・選択中の状態)とジャンルの小さな点だけに絞る。
 /// 色やアイコンが多いと目的のメモが埋もれて探しづらくなるため。
-ThemeData buildAppTheme(Color seedColor, Brightness brightness) {
+ThemeData buildAppTheme(Brightness brightness) {
   final isDark = brightness == Brightness.dark;
   final seeded = ColorScheme.fromSeed(
-    seedColor: seedColor,
+    seedColor: _kAccentSeed,
     brightness: brightness,
   );
 
-  // fromSeed はテーマ色を背景やカードにもうっすら混ぜるが、テーマごとに
-  // 画面全体の色味が変わって落ち着かないので、面の色だけ無彩色に差し替える。
+  // fromSeed はアクセントの色を背景やカードにもうっすら混ぜるが、画面全体に
+  // 色味が付いて落ち着かないので、面の色だけ無彩色に差し替える。
   final scheme = seeded.copyWith(
     surface: isDark ? const Color(0xFF000000) : const Color(0xFFFFFFFF),
     onSurface: isDark ? const Color(0xFFEDEDEF) : const Color(0xFF1B1C1F),

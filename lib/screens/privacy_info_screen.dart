@@ -22,18 +22,6 @@ class PrivacyInfoScreen extends StatelessWidget {
                 'サーバーへ自動的に送信されることはありません。',
           ),
           _Section(
-            icon: Icons.subtitles_outlined,
-            title: '文字起こし(音声認識)について',
-            body:
-                '文字起こしは端末内で完結するオフライン処理(Vosk)で行われます。\n'
-                'あなたが話した内容が外部のAIサービスに送信されたり、AIの学習'
-                'データとして利用されたりすることはありません。\n\n'
-                '初回の文字起こし時のみ、音声認識モデルのファイルを受け取るために '
-                'alphacephei.com(Voskの配布元)へアクセスしますが、これは'
-                'モデルを「受け取るだけ」の一方向の通信です。あなたの音声や'
-                'メモの内容がこの通信で送信されることはありません。',
-          ),
-          _Section(
             icon: Icons.backup_outlined,
             title: 'バックアップについて',
             body:
@@ -46,15 +34,6 @@ class PrivacyInfoScreen extends StatelessWidget {
                 'ストレージなどに置いた際に他人が偶然中身を読めてしまうことを'
                 '防ぐための軽い保護であり、アプリ自体を解析するような本格的な'
                 '攻撃に対する秘匿性までは保証していません。',
-          ),
-          _Section(
-            icon: Icons.lock_outline,
-            title: 'アプリロックについて',
-            body:
-                '起動時のパスワードや、復旧用の秘密の質問の答えは、そのままの'
-                '文字列としては保存されません。復元できない形に変換(ハッシュ化)'
-                'した上で端末内にのみ保存しており、外部に送信されることも'
-                'ありません。',
           ),
           _Section(
             icon: Icons.ads_click_outlined,

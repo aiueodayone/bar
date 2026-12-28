@@ -20,7 +20,6 @@ import '../services/audio_service.dart';
 import '../services/export_service.dart';
 import '../services/image_service.dart';
 import '../services/playback_service.dart';
-import '../services/transcription_service.dart';
 import '../utils/memo_date.dart';
 import '../widgets/banner_ad_widget.dart';
 import '../widgets/genre_edit_dialog.dart';
@@ -45,7 +44,6 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   final _audioService = AudioService();
   final _imageService = ImageService();
   final _playbackService = PlaybackService();
-  final _transcriptionService = TranscriptionService();
   final _exportService = ExportService();
   final _uuid = const Uuid();
 
@@ -87,10 +85,6 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   // (これが無いと、一時停止のあと必ず最初から再生し直しになる)。
   bool _isPaused = false;
   StreamSubscription<void>? _playbackCompleteSub;
-
-  bool _isTranscribing = false;
-  bool _isDownloadingModel = false;
-  double _downloadProgress = 0;
 
   @override
   void initState() {
@@ -160,7 +154,6 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     _contentFocusNode.dispose();
     _audioService.dispose();
     _playbackService.dispose();
-    _transcriptionService.dispose();
     super.dispose();
   }
 
@@ -253,85 +246,6 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
         _isPlaying = true;
         _isPaused = false;
       });
-    }
-  }
-
-  Future<void> _transcribe() async {
-    if (_audioPath == null) return;
-
-    final modelReady = await _transcriptionService.isModelReady();
-    if (!mounted) return;
-    if (!modelReady) {
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('文字起こしモデルのダウンロード'),
-          content: const Text(
-            '初回のみ、オフライン音声認識用の日本語モデル(約50MB)を'
-            'ダウンロードします。ダウンロード後は完全にオフラインで'
-            '文字起こしできます。データ通信量がかかるため、Wi-Fi環境での'
-            'ダウンロードをおすすめします。\n\n'
-            'この文字起こしは端末内で処理されるため、あなたの音声が'
-            '外部に送信されたり、AIの学習に使われたりすることはありません。'
-            'ダウンロードしますか?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('キャンセル'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('ダウンロード'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true) return;
-
-      setState(() {
-        _isDownloadingModel = true;
-        _downloadProgress = 0;
-      });
-      try {
-        await _transcriptionService.ensureModelReady(
-          onProgress: (p) {
-            if (mounted) setState(() => _downloadProgress = p);
-          },
-        );
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('ダウンロードに失敗しました: ${_describe(e)}')),
-          );
-        }
-        setState(() => _isDownloadingModel = false);
-        return;
-      }
-      setState(() => _isDownloadingModel = false);
-    }
-
-    setState(() => _isTranscribing = true);
-    try {
-      final text = await _transcriptionService.transcribeWavFile(_audioPath!);
-      if (text.isNotEmpty) {
-        final current = _contentController.text;
-        _contentController.text = current.isEmpty ? text : '$current\n$text';
-        _contentController.selection = TextSelection.collapsed(
-          offset: _contentController.text.length,
-        );
-      } else if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('文字起こし結果が空でした')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('文字起こしに失敗しました: ${_describe(e)}')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isTranscribing = false);
     }
   }
 
@@ -1129,31 +1043,14 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   }
 
   Widget _buildAudioSection(BuildContext context) {
-    // 何も録っていない/ダウンロード中でもないときの「録音を誘う」表示は、
-    // 写真・動画も含めて統一した1つの _buildAddAttachmentButton に譲る。
-    if (!_isDownloadingModel && _audioPath == null && !_isRecording) {
+    // 録音が無く録音中でもないときは何も出さない(録音を始める入口は
+    // _buildAttachmentBar のボタン)。
+    if (_audioPath == null && !_isRecording) {
       return const SizedBox.shrink();
     }
-    if (_isDownloadingModel) {
-      return Card(
-        margin: const EdgeInsets.only(bottom: 10),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              const Text('文字起こしモデルをダウンロード中…'),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: _downloadProgress),
-              const SizedBox(height: 4),
-              Text('${(_downloadProgress * 100).toStringAsFixed(0)}%'),
-            ],
-          ),
-        ),
-      );
-    }
 
-    // 画像セクションと同様、本文入力中は再生バー・文字起こしボタンなど
-    // 今すぐ使わない操作を隠し、再生/一時停止と削除だけの1行に畳む。
+    // 画像セクションと同様、キーボードが出ている間は再生バーを隠し、
+    // 再生/一時停止と削除だけの1行に畳む。
     final compact = _keyboardVisible;
 
     return Card(
@@ -1193,21 +1090,6 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
                   ),
                 ],
               ),
-              if (!compact)
-                Align(
-                  alignment: Alignment.center,
-                  child: TextButton.icon(
-                    onPressed: _isTranscribing ? null : _transcribe,
-                    icon: _isTranscribing
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.subtitles_outlined),
-                    label: Text(_isTranscribing ? '文字起こし中…' : '文字起こしする(オフライン)'),
-                  ),
-                ),
             ] else if (_isRecording)
               _RecordingControls(
                 audioService: _audioService,
@@ -1230,10 +1112,8 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   /// ようにしている。キーボードが出ている間は画面が狭くなるので隠す。
   Widget _buildAttachmentBar(BuildContext context) {
     if (_keyboardVisible) return const SizedBox.shrink();
-    // 録音は1メモにつき1つ。録音済み・録音中・モデルのダウンロード中は
-    // 録音ボタンを出さない。
-    final canRecord =
-        _audioPath == null && !_isRecording && !_isDownloadingModel;
+    // 録音は1メモにつき1つ。録音済み・録音中は録音ボタンを出さない。
+    final canRecord = _audioPath == null && !_isRecording;
     return Row(
       children: [
         if (canRecord) ...[

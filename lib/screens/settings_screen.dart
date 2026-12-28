@@ -2,20 +2,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../data/genre_repository.dart';
-import '../data/memo_repository.dart';
-import '../providers/app_lock_provider.dart';
 import '../providers/app_settings_provider.dart';
 import '../providers/genre_provider.dart';
 import '../providers/memo_provider.dart';
 import '../services/ad_consent_service.dart';
 import '../services/backup_service.dart';
-import '../services/export_service.dart';
-import '../widgets/app_lock_setup_dialog.dart';
-import '../widgets/simple_password_prompt_dialog.dart';
 import 'genre_management_screen.dart';
 import 'privacy_info_screen.dart';
-import 'theme_selection_screen.dart';
 import 'trash_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -50,18 +43,6 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  Future<void> _exportAllMemos(BuildContext context) async {
-    final memos = await MemoRepository().fetchMemos();
-    final genres = await GenreRepository().fetchGenres();
-    if (!context.mounted) return;
-    if (memos.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('エクスポートするメモがありません')));
-      return;
-    }
-    await ExportService().exportAllMemos(memos, genres);
   }
 
   Future<void> _createBackup(BuildContext context) async {
@@ -171,80 +152,6 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _enableAppLock(BuildContext context) async {
-    final result = await showAppLockSetupDialog(context, title: 'アプリロックを設定');
-    if (result == null) return; // キャンセル
-    final (mainPassword, secretQuestion, secretAnswer) = result;
-    if (!context.mounted) return;
-    await context.read<AppLockProvider>().enable(
-      mainPassword: mainPassword,
-      secretQuestion: secretQuestion,
-      secretAnswer: secretAnswer,
-    );
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('アプリロックを設定しました')));
-  }
-
-  Future<void> _disableAppLock(BuildContext context) async {
-    final password = await showSimplePasswordPromptDialog(
-      context,
-      title: 'アプリロックを解除',
-      message: '現在のメインパスワードを入力してください。',
-      confirmLabel: '解除する',
-    );
-    if (password == null) return; // キャンセル
-    if (!context.mounted) return;
-    final provider = context.read<AppLockProvider>();
-    final ok = await provider.verifyMainPassword(password);
-    if (!context.mounted) return;
-    if (!ok) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('パスワードが正しくありません')));
-      return;
-    }
-    await provider.disable();
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('アプリロックを解除しました')));
-  }
-
-  Future<void> _changeAppLockPassword(BuildContext context) async {
-    final currentPassword = await showSimplePasswordPromptDialog(
-      context,
-      title: 'パスワードの変更',
-      message: '現在のメインパスワードを入力してください。',
-      confirmLabel: '次へ',
-    );
-    if (currentPassword == null) return; // キャンセル
-
-    if (!context.mounted) return;
-    final provider = context.read<AppLockProvider>();
-    final currentOk = await provider.verifyMainPassword(currentPassword);
-    if (!context.mounted) return;
-    if (!currentOk) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('パスワードが正しくありません')));
-      return;
-    }
-
-    final result = await showAppLockSetupDialog(context, title: '新しいパスワードを設定');
-    if (result == null) return; // キャンセル
-    final (newMainPassword, newSecretQuestion, newSecretAnswer) = result;
-
-    if (!context.mounted) return;
-    final changed = await context.read<AppLockProvider>().changePassword(
-      currentMainPassword: currentPassword,
-      newMainPassword: newMainPassword,
-      newSecretQuestion: newSecretQuestion,
-      newSecretAnswer: newSecretAnswer,
-    );
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(changed ? 'パスワードを変更しました' : 'パスワードの変更に失敗しました')),
-    );
-  }
-
   Future<void> _restorePurchases(BuildContext context) async {
     final settings = context.read<AppSettingsProvider>();
     await settings.restorePurchases();
@@ -259,7 +166,6 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettingsProvider>();
-    final appLock = context.watch<AppLockProvider>();
     final scheme = Theme.of(context).colorScheme;
     final chevron = Icon(Icons.chevron_right, color: scheme.outline);
 
@@ -273,13 +179,6 @@ class SettingsScreen extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 32),
         children: [
           const _SectionHeader('表示'),
-          ListTile(
-            leading: const Icon(Icons.palette_outlined),
-            title: const Text('テーマ'),
-            subtitle: Text(settings.currentTheme.name),
-            trailing: chevron,
-            onTap: () => open(const ThemeSelectionScreen()),
-          ),
           SwitchListTile(
             secondary: const Icon(Icons.dark_mode_outlined),
             title: const Text('ダークモード'),
@@ -313,28 +212,6 @@ class SettingsScreen extends StatelessWidget {
             subtitle: const Text('保存したファイルからメモを戻す'),
             onTap: () => _restoreBackup(context),
           ),
-          ListTile(
-            leading: const Icon(Icons.ios_share),
-            title: const Text('全メモをテキストで書き出す'),
-            subtitle: const Text('ジャンルごとにまとめて共有'),
-            onTap: () => _exportAllMemos(context),
-          ),
-          const _SectionHeader('セキュリティ'),
-          SwitchListTile(
-            secondary: const Icon(Icons.lock_outline),
-            title: const Text('アプリロック'),
-            subtitle: const Text('起動時にパスワードを求める'),
-            value: appLock.isEnabled,
-            onChanged: (value) =>
-                value ? _enableAppLock(context) : _disableAppLock(context),
-          ),
-          if (appLock.isEnabled)
-            ListTile(
-              leading: const Icon(Icons.password),
-              title: const Text('パスワードを変更'),
-              trailing: chevron,
-              onTap: () => _changeAppLockPassword(context),
-            ),
           const _SectionHeader('広告'),
           if (settings.adsRemoved)
             const ListTile(
@@ -393,13 +270,8 @@ class SettingsScreen extends StatelessWidget {
             applicationName: '手もとメモ',
             applicationVersion: '1.0.0',
             aboutBoxChildren: [
-              Text('声も文字も、すぐ記録。広告に邪魔されず、音声メモ・文字起こし・ジャンル分類・検索ができるメモアプリです。'),
+              Text('声も文字も、すぐ記録。文字・音声・写真・動画でメモを残し、ジャンルと検索ですぐ見つけられるメモアプリです。'),
               SizedBox(height: 16),
-              Text(
-                'オフライン音声認識には Vosk(alphacephei.com)を使用しています。'
-                '(Apache License 2.0)',
-                style: TextStyle(fontSize: 12),
-              ),
               Text(
                 '使用しているすべてのオープンソースライブラリのライセンスは'
                 '「ライセンスを表示」から確認できます。',

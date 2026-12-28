@@ -20,15 +20,9 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    expect(find.text('録音も文字起こしも\nメールなどですぐ共有'), findsOneWidget);
-    expect(find.text('次へ'), findsOneWidget);
-
-    // 最後のページ(オフライン文字起こしモデルのダウンロード)。
-    await tester.tap(find.text('次へ'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('オフライン文字起こしの準備'), findsOneWidget);
-    expect(find.text('今すぐダウンロード'), findsOneWidget);
+    // 最後のページでは「次へ」が「はじめる」に変わる。
+    expect(find.text('メモも録音も\nそのまま共有'), findsOneWidget);
+    expect(find.text('次へ'), findsNothing);
     expect(find.text('はじめる'), findsOneWidget);
   });
 }
