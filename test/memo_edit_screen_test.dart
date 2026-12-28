@@ -198,6 +198,39 @@ void main() {
       expect(memos.rows.values.single.genreId, 'work');
     });
 
+    testWidgets('a genre created from the picker is selected for this memo, '
+        'and closing the dialog raises no error', (tester) async {
+      await openEditor(tester);
+      await tester.enterText(find.byType(TextField), '新ジャンルのメモ');
+      await tester.tap(find.text('未分類'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('新しいジャンルを作成'));
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(AlertDialog);
+      // 名前が空のまま保存しようとすると、理由を表示して閉じない。
+      await tester.tap(find.descendant(of: dialog, matching: find.text('保存')));
+      await tester.pumpAndSettle();
+      expect(find.text('ジャンル名を入力してください'), findsOneWidget);
+
+      await tester.enterText(
+        find.descendant(of: dialog, matching: find.byType(TextField)),
+        'アイデア',
+      );
+      await tester.tap(find.descendant(of: dialog, matching: find.text('保存')));
+      // 閉じるアニメーションの途中の描画も含めて確かめる。
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(dialog, findsNothing);
+      expect(find.text('アイデア'), findsOneWidget);
+
+      await tapSave(tester);
+      final created = genres.genres.singleWhere((g) => g.name == 'アイデア');
+      expect(memos.rows.values.single.genreId, created.id);
+    });
+
     testWidgets('the menu offers share but not delete', (tester) async {
       await openEditor(tester);
       await tester.tap(find.byTooltip('その他'));

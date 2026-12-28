@@ -129,6 +129,26 @@ class InMemoryGenreRepository extends GenreRepository {
 
   @override
   Future<List<Genre>> fetchGenres() async => List.of(genres);
+
+  @override
+  Future<void> upsertGenre(Genre genre, {int sortOrder = 0}) async {
+    genres.removeWhere((g) => g.id == genre.id);
+    genres.add(genre);
+  }
+
+  @override
+  Future<void> updateGenre(Genre genre) async {
+    final index = genres.indexWhere((g) => g.id == genre.id);
+    if (index >= 0) genres[index] = genre;
+  }
+
+  @override
+  Future<void> deleteGenre(String id) async {
+    genres.removeWhere((g) => g.id == id);
+  }
+
+  @override
+  Future<int> nextSortOrder() async => genres.length;
 }
 
 /// Play 課金に接続しない。
