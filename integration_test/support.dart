@@ -17,16 +17,21 @@ import 'package:memo_app/widgets/memo_list_item.dart';
 /// 画面の描き直しが予定されていないため、pumpAndSettle() だけだと書き込みが
 /// 終わる前に「落ち着いた」と判断して先へ進んでしまうことがある(遅い
 /// 仮想端末で実際にそれが原因で失敗した)。
+///
+/// [settle] を false にすると、見つかった時点ですぐ戻る。録音の再生中の
+/// ように画面が動き続ける場面で使う(落ち着くのを待つと、短い録音は
+/// 待っている間に再生が終わってしまう)。
 Future<void> pumpUntil(
   WidgetTester tester,
   Finder finder, {
   bool gone = false,
+  bool settle = true,
 }) async {
   for (var i = 0; i < 150; i++) {
     await tester.pump(const Duration(milliseconds: 100));
     if (finder.evaluate().isEmpty == gone) break;
   }
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
 }
 
 /// [condition] が成り立つまで待つ。

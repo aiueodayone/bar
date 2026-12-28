@@ -157,6 +157,10 @@ class NoStorePurchaseService extends PurchaseService {
   Future<void> initialize() async {}
 }
 
+/// true の間、録音・再生のプラグインへの呼び出しは失敗を返す
+/// (録音ファイルが壊れていて再生できない、などの状況を再現する)。
+bool audioPluginsFail = false;
+
 /// 録音・再生のプラグインは実機にしか無い。画面を出すだけのテストでは、
 /// それらのチャンネルへの呼び出しを「成功(null)」で受け流す。
 void stubAudioPluginChannels() {
@@ -165,7 +169,11 @@ void stubAudioPluginChannels() {
   messenger.allMessagesHandler = (channel, handler, message) async {
     if (channel.startsWith('xyz.luan/audioplayers') ||
         channel.startsWith('com.llfbandit.record')) {
-      return const StandardMethodCodec().encodeSuccessEnvelope(null);
+      const codec = StandardMethodCodec();
+      if (audioPluginsFail) {
+        return codec.encodeErrorEnvelope(code: 'error', message: 'failed');
+      }
+      return codec.encodeSuccessEnvelope(null);
     }
     return handler?.call(message);
   };

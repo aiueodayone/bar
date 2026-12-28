@@ -237,24 +237,36 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
 
   Future<void> _togglePlayback() async {
     if (_audioPath == null) return;
-    if (_isPlaying) {
-      await _playbackService.pause();
+    try {
+      if (_isPlaying) {
+        await _playbackService.pause();
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = false;
+          _isPaused = true;
+        });
+      } else {
+        if (_isPaused) {
+          await _playbackService.resume();
+        } else {
+          await _playbackService.play(_audioPath!);
+        }
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = true;
+          _isPaused = false;
+        });
+      }
+    } catch (_) {
+      // 録音ファイルが壊れている・見つからないなどで再生できないとき。
+      // 何も起きないままだと故障に見えるので、再生できなかったと伝える。
       if (!mounted) return;
       setState(() {
         _isPlaying = false;
-        _isPaused = true;
-      });
-    } else {
-      if (_isPaused) {
-        await _playbackService.resume();
-      } else {
-        await _playbackService.play(_audioPath!);
-      }
-      if (!mounted) return;
-      setState(() {
-        _isPlaying = true;
         _isPaused = false;
       });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('録音を再生できませんでした')));
     }
   }
 
