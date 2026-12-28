@@ -36,13 +36,13 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _lock.addListener(_syncLockRoute);
+    _lock.addListener(_onLockChanged);
     _syncLockRoute();
   }
 
   @override
   void dispose() {
-    _lock.removeListener(_syncLockRoute);
+    _lock.removeListener(_onLockChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -57,6 +57,16 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     }
   }
 
+  void _onLockChanged() {
+    if (!mounted) return;
+    _syncLockRoute();
+    // ロック画面を積む/外す必要が無かった場合でも必ず描き直す。設定の
+    // 読み込みが済んだ(isInitialized が true になった)ことを build() の
+    // 目隠しに反映させるため。これが無いと、ロックを使っていない利用者
+    // では目隠しが外れるきっかけが無く、画面が無地のまま操作できない。
+    setState(() {});
+  }
+
   /// ロック状態に合わせて、ロック画面を積む/外す。
   void _syncLockRoute() {
     if (!mounted) return;
@@ -66,7 +76,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
       if (navigator == null) {
         // 起動直後でまだ画面の土台が出来ていない。1フレーム後にやり直す
         // (それまでは build() の目隠しが中身を隠している)。
-        WidgetsBinding.instance.addPostFrameCallback((_) => _syncLockRoute());
+        WidgetsBinding.instance.addPostFrameCallback((_) => _onLockChanged());
         return;
       }
       final route = PageRouteBuilder<void>(
@@ -90,7 +100,6 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
       _lockRoute = null;
       if (route.isActive) navigator?.removeRoute(route);
     }
-    setState(() {});
   }
 
   @override

@@ -8,19 +8,25 @@ import 'package:memo_app/services/app_lock_service.dart';
 import 'package:memo_app/widgets/app_lock_gate.dart';
 
 class _FakeLockService extends AppLockService {
+  _FakeLockService({this.enabled = true});
+
+  final bool enabled;
+
   @override
-  Future<bool> isEnabled() async => true;
+  Future<bool> isEnabled() async => enabled;
 
   @override
   Future<bool> verifyMainPassword(String password) async => password == 'pw';
 }
 
 void main() {
-  Future<void> pumpApp(WidgetTester tester) async {
+  Future<void> pumpApp(WidgetTester tester, {bool lockEnabled = true}) async {
     final navigatorKey = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       ChangeNotifierProvider(
-        create: (_) => AppLockProvider(service: _FakeLockService())..init(),
+        create: (_) =>
+            AppLockProvider(service: _FakeLockService(enabled: lockEnabled))
+              ..init(),
         child: MaterialApp(
           navigatorKey: navigatorKey,
           builder: (context, child) =>
@@ -57,6 +63,20 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('without app lock, the app becomes visible and usable as soon '
+      'as the lock setting has been read (nothing else has to rebuild it)', (
+    tester,
+  ) async {
+    await pumpApp(tester, lockEnabled: false);
+
+    expect(find.byType(AppLockScreen), findsNothing);
+    expect(find.text('一覧の画面').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.text('一覧の画面'));
+    await tester.pumpAndSettle();
+    expect(find.text('編集中の画面').hitTestable(), findsOneWidget);
+  });
 
   testWidgets('on launch the lock screen covers the app until the right '
       'password is entered', (tester) async {
