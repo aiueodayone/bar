@@ -2,7 +2,19 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/memo.dart';
 import '../utils/kana.dart';
+import '../utils/memo_text.dart';
 import 'database_helper.dart';
+
+/// [MemoRepository.mergeMemos] の結果。
+enum MemoMergeResult {
+  merged,
+
+  /// まとめる対象が2件に満たない(既に削除されていた等)。
+  tooFewMemos,
+
+  /// 録音のあるメモが2件以上含まれている。
+  multipleRecordings,
+}
 
 /// メモの永続化(検索・ジャンル絞り込みを含む)を担うリポジトリ。
 class MemoRepository {
@@ -194,6 +206,102 @@ class MemoRepository {
           whereArgs: chunk,
         );
       }
+    });
+  }
+
+  /// 複数のメモを1つにまとめる。
+  ///
+  /// いちばん古いメモを土台にして、作成した順に文章をつなげる。写真・動画は
+  /// すべて土台のメモに付け替え、録音・ジャンル・お気に入りも引き継ぐ。
+  /// まとめられた側のメモは(内容はすべて土台に移っているので)行ごと消す。
+  /// 途中で失敗した場合は何も変わらない(1つのトランザクションで行う)。
+  ///
+  /// 録音は1メモに1つしか持てないので、録音のあるメモが2件以上含まれる
+  /// 場合はまとめない(どれかの録音を黙って捨てることになるため)。
+  Future<MemoMergeResult> mergeMemos(List<String> ids) async {
+    final db = await _dbHelper.database;
+    return db.transaction((txn) async {
+      final memos = <Memo>[];
+      for (final id in ids.toSet()) {
+        final rows = await txn.query(
+          'memos',
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [id],
+        );
+        if (rows.isNotEmpty) memos.add(Memo.fromMap(rows.first));
+      }
+      if (memos.length < 2) return MemoMergeResult.tooFewMemos;
+
+      memos.sort((a, b) {
+        final byCreated = a.createdAt.compareTo(b.createdAt);
+        return byCreated != 0 ? byCreated : a.id.compareTo(b.id);
+      });
+      final withAudio = memos.where((m) => m.hasAudio).toList();
+      if (withAudio.length > 1) return MemoMergeResult.multipleRecordings;
+
+      final target = memos.first;
+      final others = memos.skip(1).toList();
+
+      final text = memos
+          .map((m) => joinMemoText(m.title, m.content.trimRight()))
+          .where((t) => t.trim().isNotEmpty)
+          .join('\n\n');
+      final (title, content) = splitMemoText(text);
+
+      String? genreId;
+      for (final memo in memos) {
+        if (memo.genreId != null) {
+          genreId = memo.genreId;
+          break;
+        }
+      }
+      final audio = withAudio.isEmpty ? null : withAudio.first;
+
+      // 写真・動画を土台のメモの末尾に、メモの順・元の並び順のまま付け替える。
+      final maxOrder = await txn.rawQuery(
+        'SELECT MAX(sort_order) AS m FROM memo_images WHERE memo_id = ?',
+        [target.id],
+      );
+      var nextOrder = ((maxOrder.first['m'] as int?) ?? -1) + 1;
+      for (final other in others) {
+        final images = await txn.query(
+          'memo_images',
+          columns: ['id'],
+          where: 'memo_id = ?',
+          whereArgs: [other.id],
+          orderBy: 'sort_order ASC',
+        );
+        for (final image in images) {
+          await txn.update(
+            'memo_images',
+            {'memo_id': target.id, 'sort_order': nextOrder++},
+            where: 'id = ?',
+            whereArgs: [image['id']],
+          );
+        }
+      }
+
+      await txn.update(
+        'memos',
+        {
+          'title': title,
+          'content': content,
+          'genre_id': genreId,
+          'audio_path': audio?.audioPath,
+          'audio_duration_ms': audio?.audioDurationMs,
+          'is_favorite': memos.any((m) => m.isFavorite) ? 1 : 0,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'id = ?',
+        whereArgs: [target.id],
+      );
+
+      // 付け替えを終えてから消す(先に消すと ON DELETE CASCADE で写真・動画の
+      // 行まで消えてしまう)。
+      for (final other in others) {
+        await txn.delete('memos', where: 'id = ?', whereArgs: [other.id]);
+      }
+      return MemoMergeResult.merged;
     });
   }
 

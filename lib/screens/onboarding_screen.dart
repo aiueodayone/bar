@@ -17,34 +17,26 @@ class _OnboardingPage {
 
 const List<_OnboardingPage> _kPages = [
   _OnboardingPage(
+    icon: Icons.edit_note,
+    title: '思いついたら、\nそのまま書く',
+    description:
+        '1行目がそのまま見出しになるので、タイトルを考える必要は'
+        'ありません。「・」で書きはじめれば、改行するたびに箇条書きが'
+        '続きます。',
+  ),
+  _OnboardingPage(
+    icon: Icons.call_merge,
+    title: 'あとから、\n1つにまとめる',
+    description:
+        'ばらばらに書き留めたメモは、長押しで選んで1つにまとめられます。'
+        '声や写真で残すこともでき、ジャンルと検索ですぐ見つかります。',
+  ),
+  _OnboardingPage(
     icon: Icons.lock_outline,
-    title: '録音もメモも、\nすべてあなたの端末の中だけ',
+    title: 'メモは、\nあなたの端末の中だけ',
     description:
-        'メモも録音も写真も、保存されるのはこの端末の中だけ。'
-        'あなたの声やメモの内容が外部に送信されたり、'
-        'AIの学習に使われたりすることはありません。',
-  ),
-  _OnboardingPage(
-    icon: Icons.block_outlined,
-    title: 'しつこい広告に\n邪魔されない',
-    description:
-        '広告は控えめなバナーのみ。全画面広告や広告待ちは一切ありません。'
-        '買い切り購入でいつでも完全に広告を消せます。',
-  ),
-  _OnboardingPage(
-    icon: Icons.mic_none,
-    title: '声でも文字でも、\nすぐ残せる',
-    description:
-        '思いついたことを文字で、手が離せないときは声で。'
-        '写真や動画も一緒に残せます。'
-        'ジャンル分けと検索で、後から迷わず見つけられます。',
-  ),
-  _OnboardingPage(
-    icon: Icons.ios_share_outlined,
-    title: 'メモも録音も\nそのまま共有',
-    description:
-        '作成したメモや録音は、メールやチャットアプリなど'
-        'お使いのアプリからそのまま送信できます。',
+        'アカウント登録は不要。メモも録音も写真も、外部に送信される'
+        'ことはありません。広告は控えめなバナーだけで、買い切りで消せます。',
   ),
 ];
 

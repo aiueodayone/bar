@@ -157,6 +157,13 @@ class MemoProvider extends ChangeNotifier {
     await load();
   }
 
+  /// 一覧で選んだ複数のメモを1つにまとめる。
+  Future<MemoMergeResult> mergeMemos(List<String> ids) async {
+    final result = await _repository.mergeMemos(ids);
+    await load();
+    return result;
+  }
+
   Future<void> restoreFromTrash(String id) async {
     await _repository.restoreMemo(id);
     await loadTrash();

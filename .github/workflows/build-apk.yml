@@ -100,7 +100,7 @@ jobs:
   # ようにする(このジョブは build ジョブと独立に並行実行される)。
   integration_test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -125,11 +125,20 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run integration test on API ${{ matrix.api-level }} emulator
+      # 通しテスト本体(app_test.dart)のあとに、録音のテストを別に流す。
+      # 録音にはマイクの権限が要るが、権限の確認ダイアログはアプリの外に
+      # 出るものなのでテストからは押せない。そこで先にアプリを入れて adb で
+      # 権限を与えておく(同じ署名の上書きインストールなら権限は残る)。
+      - name: Run integration tests on API ${{ matrix.api-level }} emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: flutter test integration_test/app_test.dart
+          script: |
+            flutter test integration_test/app_test.dart
+            flutter build apk --debug
+            adb install -r build/app/outputs/flutter-apk/app-debug.apk
+            adb shell pm grant com.aiueodayone.memo_app android.permission.RECORD_AUDIO
+            flutter test integration_test/recording_test.dart

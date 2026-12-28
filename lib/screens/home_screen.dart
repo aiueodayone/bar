@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../data/memo_repository.dart';
 import '../models/memo.dart';
 import '../providers/app_settings_provider.dart';
 import '../providers/genre_provider.dart';
@@ -92,6 +93,54 @@ class _HomeScreenState extends State<HomeScreen> {
     await context.read<MemoProvider>().moveToTrash(ids);
   }
 
+  Future<void> _mergeSelected() async {
+    final count = _selectedIds.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('$count件のメモを1つにまとめますか?'),
+        content: const Text(
+          '書いた順に内容をつなげて、1つのメモにします。写真・動画・録音も'
+          '引き継がれます。元のメモは個別には残りません。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('まとめる'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final ids = _selectedIds.toList();
+    final messenger = ScaffoldMessenger.of(context);
+    final MemoMergeResult result;
+    try {
+      result = await context.read<MemoProvider>().mergeMemos(ids);
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('メモをまとめられませんでした')));
+      return;
+    }
+    switch (result) {
+      case MemoMergeResult.merged:
+        if (mounted) _clearSelection();
+        messenger.showSnackBar(const SnackBar(content: Text('1つのメモにまとめました')));
+      case MemoMergeResult.multipleRecordings:
+        // 選択はそのまま残し、録音のあるメモを外してやり直せるようにする。
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('録音のあるメモは1件までしかまとめられません(録音は1つのメモに1つのため)'),
+          ),
+        );
+      case MemoMergeResult.tooFewMemos:
+        if (mounted) _clearSelection();
+    }
+  }
+
   void _openMemo(String? memoId) {
     _searchFocusNode.unfocus();
     Navigator.of(
@@ -129,6 +178,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 title: Text('${_selectedIds.length}件選択中'),
                 actions: [
+                  // 2件以上選んでいるときだけ「まとめる」を出す。
+                  if (_selectedIds.length >= 2)
+                    TextButton.icon(
+                      icon: const Icon(Icons.call_merge, size: 20),
+                      label: const Text('まとめる'),
+                      onPressed: _mergeSelected,
+                    ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline),
                     tooltip: '削除',

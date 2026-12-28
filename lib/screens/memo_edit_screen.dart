@@ -20,27 +20,39 @@ import '../services/audio_service.dart';
 import '../services/export_service.dart';
 import '../services/image_service.dart';
 import '../services/playback_service.dart';
+import '../utils/bullet_continuation.dart';
 import '../utils/memo_date.dart';
+import '../utils/memo_text.dart';
 import '../widgets/banner_ad_widget.dart';
 import '../widgets/genre_edit_dialog.dart';
+import '../widgets/memo_text_controller.dart';
 import '../widgets/recording_waveform.dart';
 
 class MemoEditScreen extends StatefulWidget {
-  const MemoEditScreen({super.key, this.memoId});
+  const MemoEditScreen({
+    super.key,
+    this.memoId,
+    this.repository,
+    this.imageRepository,
+  });
 
   /// null の場合は新規作成。
   final String? memoId;
+
+  /// テストで差し替えるための入口。通常は指定しない。
+  final MemoRepository? repository;
+  final MemoImageRepository? imageRepository;
 
   @override
   State<MemoEditScreen> createState() => _MemoEditScreenState();
 }
 
 class _MemoEditScreenState extends State<MemoEditScreen> {
-  final _titleController = TextEditingController();
-  final _contentController = TextEditingController();
-  final _contentFocusNode = FocusNode();
-  final _repository = MemoRepository();
-  final _imageRepository = MemoImageRepository();
+  // 見出しと本文で欄を分けず、1つの入力欄に書く(1行目が見出しになる)。
+  final _textController = MemoTextController();
+  late final MemoRepository _repository = widget.repository ?? MemoRepository();
+  late final MemoImageRepository _imageRepository =
+      widget.imageRepository ?? MemoImageRepository();
   final _audioService = AudioService();
   final _imageService = ImageService();
   final _playbackService = PlaybackService();
@@ -106,8 +118,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
       final memo = await _repository.fetchMemoById(widget.memoId!);
       if (memo != null) {
         _original = memo;
-        _titleController.text = memo.title;
-        _contentController.text = memo.content;
+        _textController.text = joinMemoText(memo.title, memo.content);
         _selectedGenreId = memo.genreId;
         _audioPath = memo.audioPath;
         _audioDurationMs = memo.audioDurationMs;
@@ -149,9 +160,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
         }
       }
     }
-    _titleController.dispose();
-    _contentController.dispose();
-    _contentFocusNode.dispose();
+    _textController.dispose();
     _audioService.dispose();
     _playbackService.dispose();
     super.dispose();
@@ -277,8 +286,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     if (!mounted) return;
     final memoProvider = context.read<MemoProvider>();
 
-    final title = _titleController.text.trim();
-    final content = _contentController.text.trim();
+    final (title, content) = splitMemoText(_textController.text);
     if (title.isEmpty &&
         content.isEmpty &&
         _audioPath == null &&
@@ -319,8 +327,8 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
         widget.memoId != null &&
         !_createdMemoRow &&
         !_attachmentsChanged &&
-        title == original.title &&
-        content == original.content &&
+        joinMemoText(title, content) ==
+            joinMemoText(original.title, original.content.trimRight()) &&
         genreId == original.genreId &&
         _audioPath == original.audioPath;
 
@@ -505,8 +513,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
     if (widget.memoId == null && !_saved) {
       _createdMemoRow = true;
     }
-    final title = _titleController.text.trim();
-    final content = _contentController.text.trim();
+    final (title, content) = splitMemoText(_textController.text);
     final genreId = _existingGenreId();
     final memo = original.copyWith(
       title: title,
@@ -599,9 +606,10 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   }
 
   Memo _currentMemoSnapshot() {
+    final (title, content) = splitMemoText(_textController.text);
     return _original!.copyWith(
-      title: _titleController.text.trim(),
-      content: _contentController.text.trim(),
+      title: title,
+      content: content,
       audioPath: _audioPath,
       audioDurationMs: _audioDurationMs,
       clearAudio: _audioPath == null,
@@ -609,8 +617,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
   }
 
   Future<void> _shareMemo() async {
-    final title = _titleController.text.trim();
-    final content = _contentController.text.trim();
+    final (title, content) = splitMemoText(_textController.text);
     final hasText = title.isNotEmpty || content.isNotEmpty;
     final hasAudio = _audioPath != null;
     final hasAttachments = _images.isNotEmpty;
@@ -839,50 +846,43 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _titleController,
-                      textInputAction: TextInputAction.next,
-                      onSubmitted: (_) => _contentFocusNode.requestFocus(),
-                      decoration: InputDecoration(
-                        hintText: 'タイトル',
-                        hintStyle: TextStyle(color: scheme.outline),
-                        border: InputBorder.none,
-                        isDense: true,
-                      ),
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        height: 1.4,
-                      ),
-                    ),
                   ],
                 ),
               ),
-              // 本文欄は外側を ListView にせず、ここだけ独立してスクロール
+              // 入力欄は外側を ListView にせず、ここだけ独立してスクロール
               // させる。文字量が多いメモで、外側のスクロール領域の高さ計算に
               // 本文の再レイアウトが毎回波及しないようにするため。
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
                   child: TextField(
-                    controller: _contentController,
-                    focusNode: _contentFocusNode,
+                    controller: _textController,
+                    autofocus: widget.memoId == null,
+                    inputFormatters: const [BulletContinuationFormatter()],
                     decoration: InputDecoration(
-                      hintText: '内容を入力…',
+                      hintText: '思いついたことを書く(1行目が見出しになります)',
                       hintStyle: TextStyle(color: scheme.outline),
                       border: InputBorder.none,
                     ),
                     style: const TextStyle(fontSize: 16, height: 1.7),
+                    // 1行目だけ文字が大きいので、行の高さを全行で揃える
+                    // 仕組みは切る(切らないと本文の行間まで広がる)。
+                    strutStyle: StrutStyle.disabled,
                     maxLines: null,
                     expands: true,
                     textAlignVertical: TextAlignVertical.top,
+                    textCapitalization: TextCapitalization.sentences,
                   ),
                 ),
               ),
               SafeArea(
                 top: false,
-                minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                minimum: EdgeInsets.fromLTRB(
+                  16,
+                  0,
+                  16,
+                  _keyboardVisible ? 6 : 12,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1109,9 +1109,10 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
 
   /// 「録音」「写真・動画」を直接始められるボタンの列。声ですぐ残せる
   /// ことがこのアプリの持ち味なので、録音は1回のタップで始められる
-  /// ようにしている。キーボードが出ている間は画面が狭くなるので隠す。
+  /// ようにしている。新しいメモはキーボードが出た状態で始まるので、
+  /// キーボードが出ている間も隠さず、高さだけ抑えて出しておく。
   Widget _buildAttachmentBar(BuildContext context) {
-    if (_keyboardVisible) return const SizedBox.shrink();
+    final compact = _keyboardVisible;
     // 録音は1メモにつき1つ。録音済み・録音中は録音ボタンを出さない。
     final canRecord = _audioPath == null && !_isRecording;
     return Row(
@@ -1121,6 +1122,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
             child: _AttachmentButton(
               icon: Icons.mic_none,
               label: '録音',
+              compact: compact,
               onTap: _toggleRecording,
             ),
           ),
@@ -1130,6 +1132,7 @@ class _MemoEditScreenState extends State<MemoEditScreen> {
           child: _AttachmentButton(
             icon: Icons.add_photo_alternate_outlined,
             label: '写真・動画',
+            compact: compact,
             onTap: _isPickingImages ? null : _pickImagesFromButton,
           ),
         ),
@@ -1313,11 +1316,15 @@ class _AttachmentButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.compact = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+
+  /// キーボードが出ている間は true。入力欄を広く残すため低くする。
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1330,7 +1337,7 @@ class _AttachmentButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: SizedBox(
-          height: 46,
+          height: compact ? 38 : 46,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [

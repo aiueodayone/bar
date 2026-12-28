@@ -3,6 +3,7 @@ import 'package:share_plus/share_plus.dart';
 import '../models/genre.dart';
 import '../models/memo.dart';
 import '../models/memo_image.dart';
+import '../utils/memo_text.dart';
 
 /// メモの共有(端末外への書き出し)を担うサービス。
 class ExportService {
@@ -53,12 +54,8 @@ class ExportService {
   }
 
   String _buildMemoText(Memo memo, Genre? genre) {
-    final buffer = StringBuffer();
-    if (memo.title.isNotEmpty) {
-      buffer.writeln(memo.title);
-      buffer.writeln();
-    }
-    buffer.writeln(memo.content);
+    final buffer = StringBuffer()
+      ..writeln(joinMemoText(memo.title, memo.content));
     if (genre != null) {
       buffer.writeln();
       buffer.writeln('ジャンル: ${genre.name}');

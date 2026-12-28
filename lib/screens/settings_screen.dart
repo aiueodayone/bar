@@ -270,7 +270,7 @@ class SettingsScreen extends StatelessWidget {
             applicationName: '手もとメモ',
             applicationVersion: '1.0.0',
             aboutBoxChildren: [
-              Text('声も文字も、すぐ記録。文字・音声・写真・動画でメモを残し、ジャンルと検索ですぐ見つけられるメモアプリです。'),
+              Text('思いついたことをすぐ書き留めて、あとから1つにまとめられるメモアプリです。声や写真でも残せます。'),
               SizedBox(height: 16),
               Text(
                 '使用しているすべてのオープンソースライブラリのライセンスは'

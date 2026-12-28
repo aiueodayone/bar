@@ -298,11 +298,9 @@ void main() {
 
   testWidgets('edit', (tester) async {
     await pumpScreen(tester, const MemoEditScreen());
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), '来週の打ち合わせ');
     await tester.enterText(
-      fields.at(1),
-      '資料は金曜までに共有。\n会議室は3階、参加は5名の予定。\n\n'
+      find.byType(TextField),
+      '来週の打ち合わせ\n資料は金曜までに共有。\n会議室は3階、参加は5名の予定。\n\n'
       '・議題1: スケジュールの確認\n・議題2: 担当の割り振り',
     );
     FocusManager.instance.primaryFocus?.unfocus();
